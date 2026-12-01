@@ -1,0 +1,11 @@
+@import "tailwindcss";
+/* The shared shell has a fixed desktop rail. Keep mobile Inbox navigation available. */
+@media (max-width: 767px) {
+  #root > div:has([data-reachpulse-inbox]) > aside { width: 44px; overflow: hidden; }
+  #root > div:has([data-reachpulse-inbox]) > aside > :not(nav) { display: none; }
+  #root > div:has([data-reachpulse-inbox]) > aside nav { padding: 4px; margin-top: 72px; }
+  #root > div:has([data-reachpulse-inbox]) > aside nav span { position:absolute; clip-path:inset(100%); }
+  #root > div:has([data-reachpulse-inbox]) > header { overflow:hidden; }
+  #root > div:has([data-reachpulse-inbox]) > header > div > :not(:first-child) { display:none; }
+  main:has([data-reachpulse-inbox]) { margin-left:44px; padding-top:0; }
+}
