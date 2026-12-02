@@ -170,7 +170,14 @@ function useMediaSrc(media) {
 /* ================= MEDIA VIEW (image / video / document) ================= */
 
 function MediaView({ kind, src, name, size, alt, missing }) {
-  if (missing) {
+  const [broken, setBroken] = useState(false);
+
+  // New file / new link -> try again
+  useEffect(() => {
+    setBroken(false);
+  }, [src]);
+
+  if (missing || broken) {
     return (
       <div className="flex h-32 w-full flex-col items-center justify-center gap-1 bg-slate-100 px-4 text-center text-[11px] text-slate-500">
         <FileText size={18} />
@@ -193,6 +200,7 @@ function MediaView({ kind, src, name, size, alt, missing }) {
       <img
         src={src}
         alt={alt || name || "Template header"}
+        onError={() => setBroken(true)}
         className="max-h-56 w-full bg-slate-100 object-cover"
       />
     );
@@ -204,6 +212,7 @@ function MediaView({ kind, src, name, size, alt, missing }) {
         src={src}
         controls
         preload="metadata"
+        onError={() => setBroken(true)}
         className="max-h-56 w-full bg-black object-contain"
       />
     );
@@ -839,6 +848,18 @@ function mapMetaTemplate(item) {
   const footer = components.find((part) => part.type === "FOOTER");
   const buttonComponent = components.find((part) => part.type === "BUTTONS");
 
+  // IMAGE / VIDEO / DOCUMENT header: Meta returns the sample file link in example.header_handle
+  const headerHandle = header?.example?.header_handle?.[0] || "";
+  const metaMedia =
+    ["IMAGE", "VIDEO", "DOCUMENT"].includes(header?.format) && headerHandle
+      ? {
+          kind: header.format.toLowerCase(),
+          source: "url",
+          url: headerHandle,
+          name: `${item.name}-header`,
+        }
+      : null;
+
   return {
     id: `meta-${item.id || item.name}-${item.language}`,
     metaId: item.id,
@@ -861,7 +882,7 @@ function mapMetaTemplate(item) {
       url: button.url || "",
       phone: button.phone_number || "",
     })),
-    media: null,
+    media: metaMedia,
     image: "",
     broadcasts: "—",
     delivery: "—",
@@ -871,6 +892,86 @@ function mapMetaTemplate(item) {
     rejectedReason: item.rejected_reason || "",
     source: "meta",
   };
+}
+
+/* ================= LIVE WHATSAPP PREVIEW (create / edit modal) ================= */
+
+function highlightVariables(text, examplesText) {
+  const examples = String(examplesText || "").split(",").map((value) => value.trim());
+
+  return String(text || "")
+    .split(/(\{\{\d+\}\})/g)
+    .map((part, index) => {
+      const match = part.match(/^\{\{(\d+)\}\}$/);
+      if (!match) return part;
+      const value = examples[Number(match[1]) - 1];
+      return (
+        <span key={index} className="rounded bg-amber-100 px-0.5 font-semibold text-amber-800">
+          {value || part}
+        </span>
+      );
+    });
+}
+
+function TemplateLivePreview({ header, mediaKind, media, mediaLabel, body, bodyExamples, footer, buttons }) {
+  const hasMediaHeader = mediaKind !== "none";
+  const visibleButtons = (buttons || []).map(normalizeButton);
+
+  return (
+    <div className="mx-auto w-full max-w-[320px] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+      {/* HEADER: media OR text (WhatsApp allows only one) */}
+      {hasMediaHeader &&
+        (media ? (
+          <MediaView
+            kind={mediaKind}
+            src={media.src}
+            name={media.name}
+            size={media.size}
+            alt="Header preview"
+          />
+        ) : (
+          <div className="flex h-32 w-full items-center justify-center bg-slate-100 text-[11px] text-slate-400">
+            {mediaLabel || "Media"} header select karo
+          </div>
+        ))}
+
+      <div className="p-3">
+        {!hasMediaHeader && header.trim() && (
+          <h4 className="mb-2 text-[13px] font-bold leading-5 text-slate-900">{header}</h4>
+        )}
+
+        <p className="whitespace-pre-wrap break-words text-[12px] leading-[1.6] text-slate-800">
+          {body.trim() ? highlightVariables(body, bodyExamples) : (
+            <span className="text-slate-400">Message body yahan dikhegi...</span>
+          )}
+        </p>
+
+        {footer.trim() && <p className="mt-2 text-[10px] text-slate-400">{footer}</p>}
+
+        <p className="mt-1 text-right text-[10px] text-slate-400">10:42</p>
+      </div>
+
+      {visibleButtons.length > 0 && (
+        <div className="border-t border-slate-100">
+          {visibleButtons.map((button, index) => {
+            const Icon =
+              button.type === "URL" ? ExternalLink
+              : button.type === "PHONE_NUMBER" ? Phone
+              : CheckCheck;
+            return (
+              <div
+                key={index}
+                className="flex items-center justify-center gap-1.5 border-b border-slate-100 py-2.5 text-[12px] font-semibold text-emerald-700 last:border-b-0"
+              >
+                <Icon size={13} />
+                {button.text || "Button label"}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /* ================= CREATE / EDIT MODAL ================= */
@@ -1090,6 +1191,37 @@ function TemplateModal({ template, onClose, onSave, onSubmitToMeta, submittingMe
       return;
     }
 
+    // Keep the header media on the card after submit (Meta list doesn't give our file back)
+    let cardMedia = null;
+    if (mediaKind !== "none") {
+      if (file) {
+        const savedMediaId = `m_${Date.now()}`;
+        try {
+          await putBlob(savedMediaId, file);
+        } catch {
+          console.warn("IndexedDB save fail hua; preview sirf is session me dikhega.");
+        }
+        cardMedia = {
+          kind: mediaKind,
+          source: "file",
+          mediaId: savedMediaId,
+          src: URL.createObjectURL(file),
+          name: file.name,
+          size: file.size,
+          mime: file.type,
+        };
+      } else if (urlInput.trim()) {
+        cardMedia = {
+          kind: mediaKind,
+          source: "url",
+          url: urlInput.trim(),
+          name: urlInput.trim().split("?")[0].split("/").pop() || "media",
+        };
+      } else if (existing) {
+        cardMedia = existing;
+      }
+    }
+
     onSubmitToMeta({
       name: form.name.trim().toLowerCase(),
       category: form.category.toUpperCase(),
@@ -1102,7 +1234,7 @@ function TemplateModal({ template, onClose, onSave, onSubmitToMeta, submittingMe
       buttons: buttonCheck.buttons,
       bodyExamples: examples,
       ...(isMeta ? { metaId: template.metaId } : {}),
-    });
+    }, cardMedia);
   }
 
   async function handleSubmit(event) {
@@ -1176,7 +1308,7 @@ function TemplateModal({ template, onClose, onSave, onSubmitToMeta, submittingMe
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/40 p-4 backdrop-blur-sm">
-      <div className="my-auto w-full max-w-2xl rounded-2xl bg-white shadow-2xl">
+      <div className="my-auto w-full max-w-5xl rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-100 p-5">
           <div>
             <h2 className="text-lg font-bold text-slate-900">
@@ -1198,7 +1330,8 @@ function TemplateModal({ template, onClose, onSave, onSubmitToMeta, submittingMe
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <form onSubmit={handleSubmit} className="min-w-0 space-y-4 p-5">
           {isMeta && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-900">
               Name, language and category can't be changed after a template is created. Approved templates can be
@@ -1257,6 +1390,11 @@ function TemplateModal({ template, onClose, onSave, onSubmitToMeta, submittingMe
                 placeholder="Optional header"
                 className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-500"
               />
+              {mediaKind !== "none" && (
+                <span className="mt-1 block font-normal text-amber-700">
+                  Header media select hai, isliye text header WhatsApp par nahi jayega (sirf ek header allowed hai).
+                </span>
+              )}
             </label>
           </div>
 
@@ -1521,6 +1659,32 @@ function TemplateModal({ template, onClose, onSave, onSubmitToMeta, submittingMe
             </button>
           </div>
         </form>
+
+        {/* LIVE PREVIEW: header + body + footer + buttons, updates while typing */}
+        <aside className="border-t border-slate-100 bg-[#f0f7f1] p-5 lg:rounded-br-2xl lg:border-l lg:border-t-0">
+          <div className="lg:sticky lg:top-5">
+            <p className="mb-3 text-xs font-semibold text-slate-700">Live preview</p>
+            <div
+              className="rounded-xl p-3"
+              style={{ backgroundColor: "#efeae2" }}
+            >
+              <TemplateLivePreview
+                header={form.header}
+                mediaKind={mediaKind}
+                media={preview}
+                mediaLabel={rule?.label}
+                body={form.body}
+                bodyExamples={form.bodyExamples}
+                footer={form.footer}
+                buttons={form.buttons}
+              />
+            </div>
+            <p className="mt-2 text-[10px] leading-4 text-slate-500">
+              Variables ({"{{1}}"}, {"{{2}}"}) yahan example values se dikhte hain.
+            </p>
+          </div>
+        </aside>
+        </div>
       </div>
     </div>
   );
@@ -1813,6 +1977,20 @@ function sendCampaign(template) {
       const RECENT_MS = 15 * 60 * 1000;
 
       setTemplates((previous) => {
+        // Our own uploaded header file is more reliable than Meta's temporary sample link
+        const localFileMedia = new Map();
+        previous.forEach((item) => {
+          if (item.media?.source === "file") {
+            const code =
+              LANGUAGE_TO_META[item.language] || item.languageCode || item.language;
+            localFileMedia.set(`${item.name}|${code}`, item.media);
+          }
+        });
+        const mergedMeta = metaTemplates.map((item) => {
+          const local = localFileMedia.get(`${item.name}|${item.languageCode}`);
+          return local && item.headerFormat !== "TEXT" ? { ...item, media: local } : item;
+        });
+
         const kept = previous.filter((item) => {
           if (demoIds.has(item.id)) return false; // sample demo data
 
@@ -1828,7 +2006,7 @@ function sendCampaign(template) {
           return true; // local drafts / local templates are never deleted by sync
         });
 
-        return [...metaTemplates, ...kept];
+        return [...mergedMeta, ...kept];
       });
 
       if (!silent) notify(`Synced ${metaTemplates.length} template(s) from Meta.`);
@@ -1847,7 +2025,7 @@ function sendCampaign(template) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function submitTemplateToMeta(payload) {
+  async function submitTemplateToMeta(payload, cardMedia = null) {
     setSubmittingMeta(true);
     try {
       // EDIT: the template already exists on Meta -> update it and send it for review again
@@ -1878,6 +2056,7 @@ function sendCampaign(template) {
                   metaStatus: "PENDING",
                   header: editBody.header || "",
                   headerFormat: editBody.headerFormat || "TEXT",
+                  media: editBody.headerFormat === "TEXT" ? null : cardMedia || item.media,
                   body: editBody.body,
                   bodyExamples: editBody.bodyExamples || [],
                   footer: editBody.footer || "",
@@ -1929,7 +2108,7 @@ function sendCampaign(template) {
         footer: payload.footer || "",
         buttons: payload.buttons || [],
         bodyExamples: payload.bodyExamples || [],
-        media: null,
+        media: cardMedia,
         image: "",
         broadcasts: "—",
         delivery: "—",
