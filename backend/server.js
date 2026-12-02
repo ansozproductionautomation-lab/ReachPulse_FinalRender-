@@ -15,6 +15,7 @@ const ShopifyActivity = require('./models/ShopifyActivity');
 const ConversationState = require('./models/ConversationState');
 const createAutomationRouter = require('./routes/automation');
 const { maybeAutoReply } = require('./services/autoReply');
+const { archiveInboundMedia, putBuffer, sendStoredMedia } = require('./services/mediaStore');
 const { getOrderImageUrl, isHttps } = require('./services/shopifyImage');
 const createShopifyCustomersRouter = require('./routes/shopifyCustomers');
 const { saveShopifyCustomer, saveCustomerProfile } = require('./services/shopifyCustomerService');
@@ -1167,6 +1168,11 @@ app.post('/api/messages/media', chatFileParser, async (req, res) => {
       });
     }
 
+    // Keep our own copy of what the agent sent (best effort).
+    putBuffer(uploaded.id, req.body, mime).catch((e) =>
+      console.error('Could not store outbound media:', e.message)
+    );
+
     // Step 2: send the media message.
     const mediaObject = { id: uploaded.id };
     if (caption && kind !== 'audio') mediaObject.caption = caption; // audio has no caption
@@ -1239,6 +1245,13 @@ app.get('/api/media/:id', async (req, res) => {
   }
 
   try {
+    // 1) Our own saved copy (MongoDB). Works after Meta's 30 days and after restarts.
+    const downloadName = req.query.download
+      ? cleanFileName(req.query.name) || `file-${mediaId}`
+      : '';
+    if (await sendStoredMedia(mediaId, res, { downloadName })) return;
+
+    // 2) Fallback for older messages that were never saved: ask Meta.
     const info = await callMetaGraphApi('GET', mediaId);
 
     if (!info?.url) {
@@ -3443,6 +3456,17 @@ app.post('/webhook', async (req, res) => {
 
           const saved = result.value;
           io.emit('message:new', saved.toObject());
+
+          // Save our own copy of the file right away (Meta's link expires in ~5 min).
+          if (inboundMedia.mediaId && !result.lastErrorObject.updatedExisting) {
+            archiveInboundMedia(inboundMedia.mediaId, {
+              token: process.env.WHATSAPP_ACCESS_TOKEN,
+              apiVersion: WHATSAPP_API_VERSION,
+              mimeHint: inboundMedia.mimeType,
+            }).catch((archiveError) => {
+              console.error('Media archive error:', archiveError.message);
+            });
+          }
 
           // AI auto-reply (runs in the background so the webhook loop is not blocked).
           if (!result.lastErrorObject.updatedExisting) {

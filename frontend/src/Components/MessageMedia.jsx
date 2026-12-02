@@ -14,7 +14,7 @@ export default function MessageMedia({ message }) {
   if (failed) {
     return (
       <div className="flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-500">
-        <ImageOff size={16} /> Media is no longer available (WhatsApp keeps media for about 30 days).
+        <ImageOff size={16} /> Media is no longer available (it expired before it could be saved).
       </div>
     );
   }
