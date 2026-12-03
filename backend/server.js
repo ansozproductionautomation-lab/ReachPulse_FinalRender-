@@ -1147,6 +1147,70 @@ async function attachTemplateContent(messages) {
 }
 
 // --------------------------------------------------
+// LIVE MESSAGE LOG (dashboard): every message we sent, newest first
+// GET /api/message-log?limit=60            (all customers)
+// GET /api/message-log?limit=60&waId=91..  (one customer)
+// --------------------------------------------------
+
+app.get('/api/message-log', async (req, res, next) => {
+  try {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 60, 1), 200);
+    const waId = String(req.query.waId || '').replace(/[^0-9]/g, '');
+
+    const filter = { direction: 'outbound' };
+    if (waId) filter.waId = waId;
+
+    const messages = await Message.find(filter)
+      .sort({ timestamp: -1, _id: -1 })
+      .limit(limit)
+      .select('-raw')
+      .lean();
+
+    // Fill in the real template text (never blocks the log).
+    try {
+      await attachTemplateContent(messages);
+    } catch (templateError) {
+      console.error('Template content error:', templateError.message);
+    }
+
+    const entries = messages.map((message) => {
+      const isTemplate = Boolean(message.templateName) || /^\[Template: /.test(message.text || '');
+      const hasMedia = Boolean(message.mediaId);
+      const content = message.templateContent;
+
+      let summary = message.text || '';
+      if (content) {
+        summary = [content.header?.format === 'TEXT' ? content.header.text : '', content.body]
+          .filter(Boolean)
+          .join(' — ');
+      } else if (hasMedia) {
+        summary = message.caption || message.fileName || `[${message.type}]`;
+      }
+
+      return {
+        id: String(message._id),
+        waMessageId: message.waMessageId || '',
+        waId: message.waId,
+        contactName: message.contactName || '',
+        kind: isTemplate ? 'template' : hasMedia ? 'media' : 'text',
+        mediaType: hasMedia ? message.type : '',
+        templateName: message.templateName || '',
+        campaignName: message.campaignName || '',
+        sentBy: message.sentBy || '',
+        summary,
+        status: message.status || 'sent',
+        error: message.errorMessage || '',
+        at: message.timestamp,
+      };
+    });
+
+    res.json({ success: true, entries });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// --------------------------------------------------
 // GET MESSAGES BY CUSTOMER NUMBER
 // --------------------------------------------------
 

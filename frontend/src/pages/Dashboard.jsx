@@ -22,6 +22,7 @@ import {
 import { API_BASE } from '../lib/apiBase';
 import ShopifyTemplateCheck from '../Components/ShopifyTemplateCheck';
 import ShopifyActivityFeed from '../Components/ShopifyActivityFeed';
+import LiveMessageLog from '../Components/LiveMessageLog';
 const BROADCAST_CHUNK = 100; // server accepts max 500 contacts per request
 const MEDIA_FORMATS = ["IMAGE", "VIDEO", "DOCUMENT"];
 
@@ -757,6 +758,9 @@ const Dashboard = () => {
           </span>
         </div>
       </section>
+
+      {/* LIVE LOG: what message went to which user, and when */}
+      <LiveMessageLog />
 
       {/* SHOPIFY TEMPLATE VERIFICATION */}
       <ShopifyTemplateCheck />
