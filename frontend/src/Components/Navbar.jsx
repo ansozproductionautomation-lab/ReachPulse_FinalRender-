@@ -3,11 +3,11 @@ import {
   MessageSquareText,
   Search,
   FileText,
-  Bell,
   UserRound,
   ChevronDown,
   ChevronRight,
 } from "lucide-react";
+import NotificationBell from "./NotificationBell";
 
 const Navbar = () => {
   return (
@@ -72,14 +72,7 @@ const Navbar = () => {
           <div className="h-9 w-px bg-gray-200" />
 
           {/* NOTIFICATIONS */}
-          <button
-            aria-label="Notifications"
-            className="relative rounded-lg p-2 text-gray-500 transition hover:bg-gray-100 hover:text-emerald-700"
-          >
-            <Bell size={21} strokeWidth={1.8} />
-
-            <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-white" />
-          </button>
+          <NotificationBell />
 
           {/* PROFILE */}
           <button

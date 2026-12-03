@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
+import { useSearchParams } from 'react-router-dom';
 import { Search, Send, MessageCircle, RefreshCw, CircleUserRound, Bot, Paperclip, Image as ImageIcon, Video, FileText, Music, X, ClipboardList } from 'lucide-react';
 import { getBotState, resumeBot } from '../lib/automationApi';
 import { API_BASE, ATTACH_OPTIONS, describeFile, formatFileSize, getConversations, getMessages, getTemplateLog, sendMediaMessage, sendMessage } from '../lib/whatsappApi';
@@ -27,6 +28,15 @@ export default function Inbox() {
   const [botPaused, setBotPaused] = useState(false);
   const [templateLog, setTemplateLog] = useState([]); // every template sent / failed / waiting, newest first
   const [logOpen, setLogOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Opened from a bell notification: /inbox?chat=<number> jumps straight to that customer.
+  useEffect(() => {
+    const chat = (searchParams.get('chat') || '').replace(/[^0-9]/g, '');
+    if (!chat) return;
+    setActiveId(chat);
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   // Attachment state
   const [attachment, setAttachment] = useState(null); // { file, kind, previewUrl }
