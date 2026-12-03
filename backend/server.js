@@ -1211,6 +1211,167 @@ app.get('/api/message-log', async (req, res, next) => {
 });
 
 // --------------------------------------------------
+// BILLING: how many messages went out per Meta category, for an invoice
+// GET /api/billing?from=2026-12-01&to=2026-12-31   (dates in India time)
+//
+// Meta bills per DELIVERED message: marketing, utility, authentication (by the
+// template's category) and service (normal chat replies, first 1,000 per month free).
+// Failed messages and messages not delivered yet are counted but not billed.
+// --------------------------------------------------
+
+const templateCategoryCache = new Map(); // template name -> { at, ttl, category }
+
+async function getTemplateCategory(name) {
+  const cached = templateCategoryCache.get(name);
+  if (cached && Date.now() - cached.at < cached.ttl) return cached.category;
+
+  let category = null;
+
+  try {
+    const wabaId = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
+
+    if (wabaId) {
+      const result = await callMetaGraphApi(
+        'GET',
+        `${wabaId}/message_templates?name=${encodeURIComponent(name)}&fields=name,status,category`
+      );
+
+      const matches = (result.data || []).filter((item) => item.name === name);
+      const picked = matches.find((item) => item.status === 'APPROVED') || matches[0];
+      category = picked?.category ? String(picked.category).toLowerCase() : null;
+    }
+  } catch (error) {
+    console.error(`Could not load category for template "${name}":`, error.message);
+  }
+
+  if (!['marketing', 'utility', 'authentication'].includes(category)) category = null;
+
+  templateCategoryCache.set(name, {
+    at: Date.now(),
+    ttl: category ? 10 * 60000 : 30000,
+    category,
+  });
+
+  return category;
+}
+
+app.get('/api/billing', async (req, res, next) => {
+  try {
+    const from = String(req.query.from || '');
+    const to = String(req.query.to || '');
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      return res.status(400).json({ success: false, message: 'from and to must look like 2026-12-31.' });
+    }
+
+    // Days are India time (+05:30), so "this month" matches what the owner sees.
+    const start = new Date(`${from}T00:00:00.000+05:30`);
+    const end = new Date(`${to}T23:59:59.999+05:30`);
+
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+      return res.status(400).json({ success: false, message: 'Choose a valid date range.' });
+    }
+
+    if (end - start > 366 * 24 * 60 * 60 * 1000) {
+      return res.status(400).json({ success: false, message: 'Date range can be 1 year at most.' });
+    }
+
+    const rows = await Message.aggregate([
+      { $match: { direction: 'outbound', timestamp: { $gte: start, $lte: end } } },
+      {
+        $addFields: {
+          // Newer messages store templateName; older ones only have "[Template: name]" as text.
+          tpl: {
+            $let: {
+              vars: {
+                found: { $regexFind: { input: { $ifNull: ['$text', ''] }, regex: '^\\[Template: (.+)\\]$' } },
+              },
+              in: {
+                $cond: [
+                  { $gt: [{ $strLenCP: { $ifNull: ['$templateName', ''] } }, 0] },
+                  '$templateName',
+                  { $ifNull: [{ $arrayElemAt: ['$$found.captures', 0] }, ''] },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            tpl: '$tpl',
+            status: { $ifNull: ['$status', 'sent'] },
+            month: { $dateToString: { format: '%Y-%m', date: '$timestamp', timezone: '+05:30' } },
+          },
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+
+    const blank = () => ({ delivered: 0, awaiting: 0, failed: 0 });
+    const categories = {
+      marketing: blank(),
+      utility: blank(),
+      authentication: blank(),
+      service: blank(),
+      unknown: blank(),
+    };
+    const templates = new Map();
+    const serviceDeliveredByMonth = new Map();
+
+    for (const row of rows) {
+      const { tpl, status, month } = row._id;
+      const state = ['delivered', 'read'].includes(status)
+        ? 'delivered'
+        : status === 'failed'
+        ? 'failed'
+        : 'awaiting'; // sent / queued: on its way, not billed yet
+
+      // A template send is billed by its category; a normal chat reply is "service".
+      const category = tpl ? (await getTemplateCategory(tpl)) || 'unknown' : 'service';
+
+      categories[category][state] += row.count;
+
+      if (tpl) {
+        const entry = templates.get(tpl) || { templateName: tpl, category, ...blank() };
+        entry[state] += row.count;
+        templates.set(tpl, entry);
+      }
+
+      if (category === 'service' && state === 'delivered') {
+        serviceDeliveredByMonth.set(month, (serviceDeliveredByMonth.get(month) || 0) + row.count);
+      }
+    }
+
+    // Meta (India): the first 1,000 service messages per phone number each month are free.
+    const freePerMonth = Number(process.env.WHATSAPP_FREE_SERVICE_PER_MONTH) || 1000;
+    let freeIncluded = 0;
+    for (const delivered of serviceDeliveredByMonth.values()) {
+      freeIncluded += Math.min(delivered, freePerMonth);
+    }
+    categories.service.freeIncluded = freeIncluded;
+
+    const warnings = [];
+    if (!process.env.WHATSAPP_BUSINESS_ACCOUNT_ID) {
+      warnings.push('WHATSAPP_BUSINESS_ACCOUNT_ID backend .env mein set nahi hai, isliye template categories load nahi ho sakti.');
+    } else if (categories.unknown.delivered + categories.unknown.awaiting + categories.unknown.failed > 0) {
+      warnings.push('Kuch templates ki category Meta se nahi mili (template delete ho gaya ho sakta hai). Unka bill ₹0 ginta gaya hai.');
+    }
+
+    res.json({
+      success: true,
+      range: { from, to },
+      categories,
+      templates: [...templates.values()].sort((a, b) => b.delivered - a.delivered),
+      warnings,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// --------------------------------------------------
 // GET MESSAGES BY CUSTOMER NUMBER
 // --------------------------------------------------
 

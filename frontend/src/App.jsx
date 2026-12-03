@@ -11,6 +11,7 @@ import YourTemplate from "./pages/YourTemplate";
 import Inbox from "./pages/Inbox";
 import Automation from "./pages/Automation";
 import ShopifyCustomers from "./pages/ShopifyCustomers";
+import Billing from "./pages/Billing";
 
 const App = () => {
   return (
@@ -59,6 +60,9 @@ const App = () => {
 
             {/* Shopify Customers */}
             <Route path="/shopify-customers" element={<ShopifyCustomers />} />
+
+            {/* Billing & Invoice */}
+            <Route path="/billing" element={<Billing />} />
 
             {/* Unknown routes */}
             <Route
