@@ -12,6 +12,7 @@ async function request(path, options = {}) {
 
 export const getConversations = () => request('/api/conversations');
 export const getMessages = (waId) => request(`/api/messages/${encodeURIComponent(waId)}`);
+export const getTemplateLog = (waId = '') => request(`/api/template-log${waId ? `?waId=${encodeURIComponent(waId)}` : ''}`);
 export const sendMessage = (to, text) => request('/api/messages', {
   method: 'POST', body: JSON.stringify({ to, text })
 });

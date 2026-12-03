@@ -15,7 +15,6 @@ const ShopifyActivity = require('./models/ShopifyActivity');
 const ConversationState = require('./models/ConversationState');
 const createAutomationRouter = require('./routes/automation');
 const { maybeAutoReply } = require('./services/autoReply');
-const { archiveInboundMedia, putBuffer, sendStoredMedia } = require('./services/mediaStore');
 const { getOrderImageUrl, isHttps } = require('./services/shopifyImage');
 const createShopifyCustomersRouter = require('./routes/shopifyCustomers');
 const { saveShopifyCustomer, saveCustomerProfile } = require('./services/shopifyCustomerService');
@@ -929,6 +928,78 @@ app.get('/api/conversations', async (req, res, next) => {
 });
 
 // --------------------------------------------------
+// TEMPLATE LOG: which template went to which customer, when, and what happened
+// GET /api/template-log            (all customers)
+// GET /api/template-log?waId=91..  (one customer)
+// green = sent / delivered / read, red = failed, blue = pending (not sent yet)
+// --------------------------------------------------
+
+const TEMPLATE_LOG_COLOR = { sent: 'green', delivered: 'green', read: 'green', failed: 'red' };
+
+app.get('/api/template-log', async (req, res, next) => {
+  try {
+    const waId = String(req.query.waId || '').replace(/[^0-9]/g, '');
+    const limit = Math.min(Math.max(Number(req.query.limit) || 300, 1), 1000);
+
+    const messageFilter = { direction: 'outbound', templateName: { $ne: '' } };
+    if (waId) messageFilter.waId = waId;
+
+    const templateMessages = await Message.find(messageFilter)
+      .sort({ timestamp: -1, _id: -1 })
+      .limit(limit)
+      .select('waId contactName templateName campaignName status errorMessage timestamp')
+      .lean();
+
+    const entries = templateMessages.map((message) => {
+      const status = message.status || 'sent';
+      return {
+        id: String(message._id),
+        source: 'message',
+        waId: message.waId,
+        contactName: message.contactName || '',
+        templateName: message.templateName,
+        campaignName: message.campaignName || '',
+        status,
+        color: TEMPLATE_LOG_COLOR[status] || 'blue',
+        error: message.errorMessage || '',
+        at: message.timestamp,
+      };
+    });
+
+    // Shopify messages that are queued and waiting to be sent -> blue
+    const waitingJobs = await ScheduledJob.find({ status: { $in: ['pending', 'running'] } })
+      .sort({ runAt: 1 })
+      .limit(limit)
+      .lean();
+
+    for (const job of waitingJobs) {
+      const phone = normalizeFlowPhone(job.payload?.phone);
+      if (!phone || (waId && phone !== waId)) continue;
+
+      const isAbandoned = job.type === 'abandoned';
+      entries.push({
+        id: `job:${job._id}`,
+        source: 'scheduled',
+        waId: phone,
+        contactName: job.payload?.name || '',
+        templateName: isAbandoned ? SHOPIFY_ABANDONED_TEMPLATE() : SHOPIFY_ORDER_TEMPLATE(),
+        campaignName: isAbandoned ? 'Shopify: Abandoned cart' : 'Shopify: Order confirmation',
+        status: 'pending',
+        color: 'blue',
+        error: job.error || '',
+        at: job.runAt,
+      });
+    }
+
+    entries.sort((a, b) => new Date(b.at) - new Date(a.at));
+
+    res.json({ success: true, entries: entries.slice(0, limit) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// --------------------------------------------------
 // GET MESSAGES BY CUSTOMER NUMBER
 // --------------------------------------------------
 
@@ -1168,11 +1239,6 @@ app.post('/api/messages/media', chatFileParser, async (req, res) => {
       });
     }
 
-    // Keep our own copy of what the agent sent (best effort).
-    putBuffer(uploaded.id, req.body, mime).catch((e) =>
-      console.error('Could not store outbound media:', e.message)
-    );
-
     // Step 2: send the media message.
     const mediaObject = { id: uploaded.id };
     if (caption && kind !== 'audio') mediaObject.caption = caption; // audio has no caption
@@ -1245,13 +1311,6 @@ app.get('/api/media/:id', async (req, res) => {
   }
 
   try {
-    // 1) Our own saved copy (MongoDB). Works after Meta's 30 days and after restarts.
-    const downloadName = req.query.download
-      ? cleanFileName(req.query.name) || `file-${mediaId}`
-      : '';
-    if (await sendStoredMedia(mediaId, res, { downloadName })) return;
-
-    // 2) Fallback for older messages that were never saved: ask Meta.
     const info = await callMetaGraphApi('GET', mediaId);
 
     if (!info?.url) {
@@ -3456,17 +3515,6 @@ app.post('/webhook', async (req, res) => {
 
           const saved = result.value;
           io.emit('message:new', saved.toObject());
-
-          // Save our own copy of the file right away (Meta's link expires in ~5 min).
-          if (inboundMedia.mediaId && !result.lastErrorObject.updatedExisting) {
-            archiveInboundMedia(inboundMedia.mediaId, {
-              token: process.env.WHATSAPP_ACCESS_TOKEN,
-              apiVersion: WHATSAPP_API_VERSION,
-              mimeHint: inboundMedia.mimeType,
-            }).catch((archiveError) => {
-              console.error('Media archive error:', archiveError.message);
-            });
-          }
 
           // AI auto-reply (runs in the background so the webhook loop is not blocked).
           if (!result.lastErrorObject.updatedExisting) {

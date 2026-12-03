@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import { Search, Send, MessageCircle, RefreshCw, CircleUserRound, Bot, Paperclip, Image as ImageIcon, Video, FileText, Music, X } from 'lucide-react';
+import { Search, Send, MessageCircle, RefreshCw, CircleUserRound, Bot, Paperclip, Image as ImageIcon, Video, FileText, Music, X, ClipboardList } from 'lucide-react';
 import { getBotState, resumeBot } from '../lib/automationApi';
-import { API_BASE, ATTACH_OPTIONS, describeFile, formatFileSize, getConversations, getMessages, sendMediaMessage, sendMessage } from '../lib/whatsappApi';
+import { API_BASE, ATTACH_OPTIONS, describeFile, formatFileSize, getConversations, getMessages, getTemplateLog, sendMediaMessage, sendMessage } from '../lib/whatsappApi';
 import MessageMedia from '../Components/MessageMedia';
+import TemplateLogPanel, { TemplateStatusPill } from '../Components/TemplateLogPanel';
+import { LOG_STYLES, logColor } from '../lib/templateLogStatus';
 
 const ATTACH_MENU = [
   { key: 'photo', Icon: ImageIcon, color: 'bg-fuchsia-100 text-fuchsia-600' },
@@ -22,6 +24,8 @@ export default function Inbox() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [botPaused, setBotPaused] = useState(false);
+  const [templateLog, setTemplateLog] = useState([]); // every template sent / failed / waiting, newest first
+  const [logOpen, setLogOpen] = useState(false);
 
   // Attachment state
   const [attachment, setAttachment] = useState(null); // { file, kind, previewUrl }
@@ -60,7 +64,17 @@ export default function Inbox() {
     } catch (err) { setError(err.message); }
   }, []);
 
+  const refreshTemplateLog = useCallback(async () => {
+    try { setTemplateLog((await getTemplateLog()).entries || []); }
+    catch { /* the log is optional: the chat still works without it */ }
+  }, []);
+
   useEffect(() => { refreshConversations(); }, [refreshConversations]);
+  useEffect(() => {
+    refreshTemplateLog();
+    const timer = setInterval(refreshTemplateLog, 30000); // pending -> sent without reloading
+    return () => clearInterval(timer);
+  }, [refreshTemplateLog]);
   useEffect(() => { refreshMessages(activeId); }, [activeId, refreshMessages]);
   useEffect(() => { refreshBotState(activeId); }, [activeId, refreshBotState]);
 
@@ -68,13 +82,14 @@ export default function Inbox() {
     const socket = io(API_BASE, { transports: ['websocket', 'polling'] });
     socket.on('message:new', (message) => {
       refreshConversations();
+      refreshTemplateLog();
       if (message.waId === activeId) refreshMessages(activeId);
     });
-    socket.on('message:status', () => refreshMessages(activeId));
+    socket.on('message:status', () => { refreshMessages(activeId); refreshTemplateLog(); });
     socket.on('bot:state', () => refreshBotState(activeId));
     socket.on('bot:handoff', () => refreshBotState(activeId));
     return () => socket.disconnect();
-  }, [activeId, refreshConversations, refreshMessages, refreshBotState]);
+  }, [activeId, refreshConversations, refreshMessages, refreshBotState, refreshTemplateLog]);
 
   // Scroll to the newest message when the chat changes or a message arrives.
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length, activeId]);
@@ -93,6 +108,14 @@ export default function Inbox() {
     return (c.contactName || '').toLowerCase().includes(term) || String(c.waId).includes(term) || (c.lastMessage || '').toLowerCase().includes(term);
   }), [conversations, search]);
   const activeConversation = conversations.find(c => c.waId === activeId);
+
+  // Latest template per customer (for the coloured dot in the chat list) and the active customer's full log.
+  const latestTemplateByUser = useMemo(() => {
+    const map = new Map();
+    templateLog.forEach(entry => { if (!map.has(entry.waId)) map.set(entry.waId, entry); }); // list is newest first
+    return map;
+  }, [templateLog]);
+  const activeTemplateLog = useMemo(() => templateLog.filter(entry => entry.waId === activeId), [templateLog, activeId]);
 
   function pickAttachment(file) {
     if (!file) return;
@@ -171,7 +194,7 @@ export default function Inbox() {
             {loading ? <p className="p-5 text-sm text-slate-500">Loading conversations…</p> : filtered.length === 0 ? <div className="px-5 py-10 text-center"><MessageCircle size={26} className="mx-auto mb-2 text-slate-300"/><p className="text-sm font-medium text-slate-600">No conversations yet</p><p className="mt-1 text-xs leading-5 text-slate-400">Once your Meta webhook is configured, incoming WhatsApp chats will appear here.</p></div> : filtered.map(c => (
               <button key={c.waId} onClick={() => selectChat(c.waId)} className={`flex w-full gap-3 border-b border-slate-50 p-3 text-left hover:bg-slate-50 ${activeId === c.waId ? 'bg-emerald-50/70' : ''}`}>
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><CircleUserRound size={20}/></span>
-                <span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><span className="truncate text-sm font-semibold text-slate-800">{c.contactName || c.waId}</span><span className="shrink-0 text-[10px] text-slate-400">{formatTime(c.lastMessageAt)}</span></span><span className="mt-1 block truncate text-xs text-slate-500">{c.lastMessage || `[${c.lastMessageType || 'message'}]`}</span><span className="mt-1 block truncate text-[10px] text-slate-400">+{c.waId}</span></span>
+                <span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><span className="truncate text-sm font-semibold text-slate-800">{c.contactName || c.waId}</span><span className="shrink-0 text-[10px] text-slate-400">{formatTime(c.lastMessageAt)}</span></span><span className="mt-1 block truncate text-xs text-slate-500">{c.lastMessage || `[${c.lastMessageType || 'message'}]`}</span><span className="mt-1 flex items-center gap-1.5 truncate text-[10px] text-slate-400">+{c.waId}{latestTemplateByUser.get(c.waId) && <span className="flex min-w-0 items-center gap-1"><span className={`h-2 w-2 shrink-0 rounded-full ${LOG_STYLES[logColor(latestTemplateByUser.get(c.waId).status)].dot}`} /><span className={`truncate ${LOG_STYLES[logColor(latestTemplateByUser.get(c.waId).status)].text}`}>{latestTemplateByUser.get(c.waId).templateName}</span></span>}</span></span>
               </button>
             ))}
           </div>
@@ -184,7 +207,8 @@ export default function Inbox() {
         >
           {dragging && <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-emerald-400 bg-emerald-50/90 text-sm font-semibold text-emerald-700">Drop a file to send</div>}
           {activeId ? <>
-            <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3"><button className="text-sm text-emerald-700 md:hidden" onClick={() => selectChat('')}>← Chats</button><span className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><CircleUserRound size={19}/></span><div><p className="text-sm font-semibold text-slate-800">{activeConversation?.contactName || activeId}</p><p className="text-xs text-slate-500">+{activeId}</p></div>{botPaused && <div className="ml-auto flex items-center gap-2"><span className="hidden items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900 sm:flex"><Bot size={12}/> AI bot paused</span><button type="button" onClick={handleResumeBot} className="rounded-lg border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Resume bot</button></div>}</header>
+            <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3"><button className="text-sm text-emerald-700 md:hidden" onClick={() => selectChat('')}>← Chats</button><span className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><CircleUserRound size={19}/></span><div><p className="text-sm font-semibold text-slate-800">{activeConversation?.contactName || activeId}</p><p className="text-xs text-slate-500">+{activeId}</p></div><div className="ml-auto flex items-center gap-2">{botPaused && <><span className="hidden items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900 sm:flex"><Bot size={12}/> AI bot paused</span><button type="button" onClick={handleResumeBot} className="rounded-lg border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Resume bot</button></>}<button type="button" onClick={() => setLogOpen(open => !open)} className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${logOpen ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}><ClipboardList size={14}/> Template log{activeTemplateLog.length > 0 && <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-600">{activeTemplateLog.length}</span>}</button></div></header>
+            {logOpen && <TemplateLogPanel entries={activeTemplateLog} />}
             <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 sm:p-6">
               {messages.length === 0 ? <div className="m-auto max-w-xs text-center text-sm text-slate-400">No messages in this conversation yet.</div> : messages.map((m, i) => {
                 const hasMedia = Boolean(m.mediaId);
@@ -193,9 +217,11 @@ export default function Inbox() {
                 return (
                   <div key={m._id || m.waMessageId || i} className={`flex ${m.direction === 'outbound' ? 'justify-end' : 'justify-start'}`}>
                     <div className={`max-w-[82%] rounded-2xl px-3 py-2 shadow-sm sm:max-w-[70%] ${m.direction === 'outbound' ? 'rounded-br-sm bg-emerald-100 text-slate-800' : 'rounded-bl-sm border border-slate-100 bg-white text-slate-800'}`}>
+                      {m.templateName && <div className="mb-1 flex flex-wrap items-center gap-1.5"><span className="text-[11px] font-semibold text-slate-600">Template: {m.templateName}</span><TemplateStatusPill status={m.status || 'sent'} /></div>}
                       {hasMedia && <div className={bodyText ? 'mb-2' : ''}><MessageMedia message={m} /></div>}
                       {bodyText && <p className="whitespace-pre-wrap break-words text-sm">{bodyText}</p>}
-                      <div className="mt-1 flex justify-end gap-2 text-[10px] text-slate-400"><span>{formatTime(m.timestamp)}</span>{m.sentBy === 'bot' && <span className="font-semibold text-emerald-700">AI</span>}{m.direction === 'outbound' && <span>{m.status || 'sent'}</span>}</div>
+                      <div className="mt-1 flex justify-end gap-2 text-[10px] text-slate-400"><span>{formatTime(m.timestamp)}</span>{m.sentBy === 'bot' && <span className="font-semibold text-emerald-700">AI</span>}{m.direction === 'outbound' && <span className={m.templateName ? `font-semibold ${LOG_STYLES[logColor(m.status || 'sent')].text}` : ''}>{m.status || 'sent'}</span>}</div>
+                      {m.templateName && m.status === 'failed' && m.errorMessage && <p className="mt-1 break-words text-[11px] text-red-600">{m.errorMessage}</p>}
                     </div>
                   </div>
                 );
