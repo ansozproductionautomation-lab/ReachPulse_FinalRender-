@@ -1000,6 +1000,153 @@ app.get('/api/template-log', async (req, res, next) => {
 });
 
 // --------------------------------------------------
+// TEMPLATE CONTENT FOR THE INBOX
+// A template message only stores the template name + its variables, so the chat
+// bubble is built here from the template text in Meta (cached) before it is sent
+// to the page. Works for old messages too.
+// --------------------------------------------------
+
+const templateContentCache = new Map(); // "name|language" -> { at, ttl, components }
+
+async function getTemplateComponents(name, language = '') {
+  const key = `${name}|${language}`;
+  const cached = templateContentCache.get(key);
+
+  if (cached && Date.now() - cached.at < cached.ttl) return cached.components;
+
+  let components = null;
+
+  try {
+    const wabaId = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
+
+    if (wabaId) {
+      const result = await callMetaGraphApi(
+        'GET',
+        `${wabaId}/message_templates?name=${encodeURIComponent(name)}` +
+          '&fields=name,status,language,components'
+      );
+
+      const matches = (result.data || []).filter((item) => item.name === name);
+      const picked =
+        matches.find((item) => language && item.language === language) ||
+        matches.find((item) => item.status === 'APPROVED') ||
+        matches[0];
+
+      components = picked?.components || null;
+    }
+  } catch (error) {
+    console.error(`Could not load template "${name}" for the inbox:`, error.message);
+  }
+
+  // Remember a miss only briefly so a temporary Meta problem fixes itself.
+  templateContentCache.set(key, {
+    at: Date.now(),
+    ttl: components ? 5 * 60000 : 30000,
+    components,
+  });
+
+  return components;
+}
+
+function fillTemplateVariables(text, params) {
+  return String(text || '').replace(/\{\{(\d+)\}\}/g, (match, index) => {
+    const value = params[Number(index) - 1];
+    return value === undefined || value === null || value === '' ? match : String(value);
+  });
+}
+
+function buildTemplateContent(components, params, headerMedia) {
+  const find = (type) => components.find((part) => part.type === type);
+  const header = find('HEADER');
+  const buttons = find('BUTTONS');
+  const format = header?.format || 'NONE';
+
+  return {
+    header:
+      format === 'NONE'
+        ? null
+        : format === 'TEXT'
+        ? { format, text: header.text || '' }
+        : { format, link: headerMedia?.link || '', mediaId: headerMedia?.id || '' },
+    body: fillTemplateVariables(find('BODY')?.text, params),
+    footer: find('FOOTER')?.text || '',
+    buttons: (buttons?.buttons || []).map((button) => ({
+      type: button.type,
+      text: button.text || '',
+    })),
+  };
+}
+
+// What we remember about the media header that was sent with a template.
+function templateHeaderSnapshot(headerMedia) {
+  if (!headerMedia || !(headerMedia.id || headerMedia.link)) return null;
+
+  return {
+    kind: String(headerMedia.kind || '').toLowerCase(),
+    id: headerMedia.id || '',
+    link: headerMedia.link || '',
+  };
+}
+
+async function attachTemplateContent(messages) {
+  const templateNameOf = (message) =>
+    message.templateName || /^\[Template: (.+)\]$/.exec(message.text || '')?.[1] || '';
+
+  const templateMessages = messages.filter(
+    (message) => message.direction === 'outbound' && templateNameOf(message)
+  );
+
+  if (templateMessages.length === 0) return;
+
+  // Older messages did not save their variables: rebuild them from the Shopify job that sent them.
+  const jobKeyOf = (message) => {
+    const match = /^shopify:(order|abandoned):(.+)$/.exec(message.externalRef || '');
+    return match ? `${match[1]}:${match[2]}` : '';
+  };
+
+  const jobKeys = [
+    ...new Set(
+      templateMessages
+        .filter((message) => !(message.templateParams || []).length)
+        .map(jobKeyOf)
+        .filter(Boolean)
+    ),
+  ];
+
+  const jobs = jobKeys.length
+    ? await ScheduledJob.find({ key: { $in: jobKeys } }).select('key type payload').lean()
+    : [];
+  const jobByKey = new Map(jobs.map((job) => [job.key, job]));
+
+  const paramsOf = (message) => {
+    if ((message.templateParams || []).length) return message.templateParams;
+
+    const job = jobByKey.get(jobKeyOf(message));
+    const payload = job?.payload;
+    if (!payload) return [];
+
+    return job.type === 'abandoned'
+      ? [payload.name || 'there', payload.url || '']
+      : [payload.name || 'there', String(payload.orderNumber ?? ''), payload.total || ''];
+  };
+
+  for (const message of templateMessages) {
+    const components = await getTemplateComponents(
+      templateNameOf(message),
+      message.templateLanguage || ''
+    );
+
+    if (!components) continue; // keep showing "[Template: name]"
+
+    message.templateContent = buildTemplateContent(
+      components,
+      paramsOf(message),
+      message.templateHeader
+    );
+  }
+}
+
+// --------------------------------------------------
 // GET MESSAGES BY CUSTOMER NUMBER
 // --------------------------------------------------
 
@@ -1023,6 +1170,13 @@ app.get('/api/messages/:waId', async (req, res, next) => {
       .select('-raw -media.key -media.attempt -requestKey')
       .limit(500)
       .lean();
+
+    // Show the real template text instead of "[Template: name]" (never blocks the chat).
+    try {
+      await attachTemplateContent(messages);
+    } catch (templateError) {
+      console.error('Template content error:', templateError.message);
+    }
 
     res.json({
       success: true,
@@ -1440,6 +1594,9 @@ app.post('/api/messages/template', async (req, res) => {
       type: 'template',
       text: `[Template: ${templateName}]`,
       status: 'sent',
+      templateName,
+      templateLanguage: language,
+      templateParams: parameters.map(String),
       timestamp: new Date(),
       raw: result,
     });
@@ -1825,6 +1982,11 @@ const apiResult = await sendCloudApiTemplate(
         text: `[Template: ${template.name}]`,
         status: 'sent',
         templateName: template.name,
+        templateLanguage: template.language || 'en_US',
+        templateParams: parameters.map(String),
+        templateHeader: ["IMAGE", "VIDEO", "DOCUMENT"].includes(templateHeaderFormat)
+          ? templateHeaderSnapshot(headerMedia)
+          : null,
         campaignName: campaign.name,
         timestamp: new Date(),
         raw: apiResult,
@@ -2203,6 +2365,9 @@ async function flowSendCore(req, res) {
         text: `[Template: ${templateName}]`,
         status: 'sent',
         templateName,
+        templateLanguage,
+        templateParams: params.map(String),
+        templateHeader: templateHeaderSnapshot(headerMedia),
         campaignName,
         externalRef,
         timestamp: new Date(),
@@ -2475,6 +2640,9 @@ async function sendAutomationTemplate({
       text: `[Template: ${templateName}]`,
       status: 'sent',
       templateName,
+      templateLanguage: language,
+      templateParams: cleaned,
+      templateHeader: templateHeaderSnapshot(headerMedia),
       campaignName,
       externalRef: externalRef || '',
       timestamp: new Date(),

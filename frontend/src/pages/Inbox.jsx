@@ -5,6 +5,7 @@ import { getBotState, resumeBot } from '../lib/automationApi';
 import { API_BASE, ATTACH_OPTIONS, describeFile, formatFileSize, getConversations, getMessages, getTemplateLog, sendMediaMessage, sendMessage } from '../lib/whatsappApi';
 import MessageMedia from '../Components/MessageMedia';
 import TemplateLogPanel, { TemplateStatusPill } from '../Components/TemplateLogPanel';
+import TemplateMessageBody from '../Components/TemplateMessageBody';
 import { LOG_STYLES, logColor } from '../lib/templateLogStatus';
 
 const ATTACH_MENU = [
@@ -213,11 +214,12 @@ export default function Inbox() {
               {messages.length === 0 ? <div className="m-auto max-w-xs text-center text-sm text-slate-400">No messages in this conversation yet.</div> : messages.map((m, i) => {
                 const hasMedia = Boolean(m.mediaId);
                 // Media messages keep a "[Image]"-style label in `text` (for previews / AI history); show only the real caption.
-                const bodyText = hasMedia ? (m.caption || '') : (m.text || `[${m.type}]`);
+                const bodyText = m.templateContent ? '' : hasMedia ? (m.caption || '') : (m.text || `[${m.type}]`);
                 return (
                   <div key={m._id || m.waMessageId || i} className={`flex ${m.direction === 'outbound' ? 'justify-end' : 'justify-start'}`}>
                     <div className={`max-w-[82%] rounded-2xl px-3 py-2 shadow-sm sm:max-w-[70%] ${m.direction === 'outbound' ? 'rounded-br-sm bg-emerald-100 text-slate-800' : 'rounded-bl-sm border border-slate-100 bg-white text-slate-800'}`}>
                       {m.templateName && <div className="mb-1 flex flex-wrap items-center gap-1.5"><span className="text-[11px] font-semibold text-slate-600">Template: {m.templateName}</span><TemplateStatusPill status={m.status || 'sent'} /></div>}
+                      {m.templateContent && <TemplateMessageBody content={m.templateContent} />}
                       {hasMedia && <div className={bodyText ? 'mb-2' : ''}><MessageMedia message={m} /></div>}
                       {bodyText && <p className="whitespace-pre-wrap break-words text-sm">{bodyText}</p>}
                       <div className="mt-1 flex justify-end gap-2 text-[10px] text-slate-400"><span>{formatTime(m.timestamp)}</span>{m.sentBy === 'bot' && <span className="font-semibold text-emerald-700">AI</span>}{m.direction === 'outbound' && <span className={m.templateName ? `font-semibold ${LOG_STYLES[logColor(m.status || 'sent')].text}` : ''}>{m.status || 'sent'}</span>}</div>

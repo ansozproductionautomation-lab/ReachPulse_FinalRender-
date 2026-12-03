@@ -10,6 +10,9 @@ const messageSchema = new mongoose.Schema({
   text: { type: String, default: '' },
   status: { type: String, default: 'received' },
   templateName: { type: String, default: '' },
+  templateLanguage: { type: String, default: '' },
+  templateParams: { type: [String], default: [] }, // the {{1}}, {{2}} values that were sent
+  templateHeader: { type: mongoose.Schema.Types.Mixed, default: null }, // media header sent with the template: { kind, id, link }
   campaignName: { type: String, default: '' },
   errorMessage: { type: String, default: '' },
   sentBy: { type: String, default: '' }, // 'bot' for AI auto-replies, empty for everything else
@@ -24,4 +27,4 @@ const messageSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 messageSchema.index({ waMessageId: 1 },{ unique: true, sparse: true });
-module.exports = mongoose.model('Message', messageSchema);      
+module.exports = mongoose.model('Message', messageSchema);
