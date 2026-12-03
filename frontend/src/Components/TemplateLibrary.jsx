@@ -122,6 +122,18 @@ function validateFile(headerType, file) {
 
 /* ================= PAGE ================= */
 
+// Meta rules for a TEXT header: max 60 chars, no new lines, no formatting
+// characters (* _ ~ `), no emojis. One {{1}} variable is allowed.
+function headerTextProblem(text) {
+  const value = String(text || "");
+  if (!value.trim()) return "";
+  if (/[\r\n]/.test(value)) return "Header mein new line nahi ho sakti.";
+  if (/[*_~`]/.test(value)) return "Header mein * _ ~ ya ` jaise formatting characters nahi ho sakte.";
+  if (/[\p{Extended_Pictographic}\u200d\ufe0f]/u.test(value)) return "Header mein emoji nahi ho sakta (emoji body mein daal sakte ho).";
+  if (value.length > 60) return "Header maximum 60 characters ka ho sakta hai.";
+  return "";
+}
+
 export default function TemplateLibrary() {
   const [templateName, setTemplateName] = useState("diwali_festival_offer");
 
@@ -331,6 +343,14 @@ export default function TemplateLibrary() {
   // Create the template on Meta right from the Template Library
   const submitToMeta = async () => {
     if (submitting || !checkBasics()) return;
+
+    if (headerType === "Text") {
+      const headerProblem = headerTextProblem(headerText);
+      if (headerProblem) {
+        notify(headerProblem, 7000);
+        return;
+      }
+    }
 
     const bodyText = message.trim();
 
@@ -683,6 +703,12 @@ export default function TemplateLibrary() {
                   placeholder="Enter header text"
                   className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-500"
                 />
+
+                {headerType === "Text" && headerTextProblem(headerText) && (
+                  <p className="mt-1 text-[11px] text-red-600">
+                    {headerTextProblem(headerText)}
+                  </p>
+                )}
 
                 {hasMediaHeader && (
                   <div className="mt-3">

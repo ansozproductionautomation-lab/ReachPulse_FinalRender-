@@ -115,6 +115,18 @@ function validateFile(kind, file) {
   return "";
 }
 
+// Meta rules for a TEXT header: max 60 chars, no new lines, no formatting
+// characters (* _ ~ `), no emojis. One {{1}} variable is allowed.
+function headerTextProblem(text) {
+  const value = String(text || "");
+  if (!value.trim()) return "";
+  if (/[\r\n]/.test(value)) return "Header mein new line nahi ho sakti.";
+  if (/[*_~`]/.test(value)) return "Header mein * _ ~ ya ` jaise formatting characters nahi ho sakte.";
+  if (/[\p{Extended_Pictographic}\u200d\ufe0f]/u.test(value)) return "Header mein emoji nahi ho sakta (emoji body mein daal sakte ho).";
+  if (value.length > 60) return "Header maximum 60 characters ka ho sakta hai.";
+  return "";
+}
+
 // Purane templates (jinme sirf `image` URL tha) bhi chalte rahein
 function getMedia(template) {
   if (template.media) return template.media;
@@ -1109,6 +1121,14 @@ function TemplateModal({ template, onClose, onSave, onSubmitToMeta, submittingMe
       return;
     }
 
+    if (mediaKind === "none") {
+      const headerProblem = headerTextProblem(form.header);
+      if (headerProblem) {
+        alert(headerProblem);
+        return;
+      }
+    }
+
     const buttonCheck = validateButtons(form.buttons);
     if (buttonCheck.error) {
       alert(buttonCheck.error);
@@ -1390,6 +1410,11 @@ function TemplateModal({ template, onClose, onSave, onSubmitToMeta, submittingMe
                 placeholder="Optional header"
                 className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-500"
               />
+              {mediaKind === "none" && headerTextProblem(form.header) && (
+                <span className="mt-1 block font-normal text-red-600">
+                  {headerTextProblem(form.header)}
+                </span>
+              )}
               {mediaKind !== "none" && (
                 <span className="mt-1 block font-normal text-amber-700">
                   Header media select hai, isliye text header WhatsApp par nahi jayega (sirf ek header allowed hai).
