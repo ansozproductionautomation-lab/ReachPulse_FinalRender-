@@ -1,5 +1,5 @@
 require('dotenv').config();
-
+const requireAuth = require('./middleware/requireAuth');
 const http = require('http');
 const crypto = require('crypto');
 const express = require('express');
@@ -18,7 +18,13 @@ const { maybeAutoReply } = require('./services/autoReply');
 const { getOrderImageUrl, isHttps } = require('./services/shopifyImage');
 const createShopifyCustomersRouter = require('./routes/shopifyCustomers');
 const { saveShopifyCustomer, saveCustomerProfile } = require('./services/shopifyCustomerService');
-
+const usersRouter = require('./routes/users');
+const authRoutes = require('./routes/auth');
+const {
+  router: audienceRouter,
+  cleanAudienceContact,
+  MAX_AUDIENCE_CONTACTS,
+} = require('./routes/audience');
 
 const app = express();
 app.use(express.json({
@@ -33,6 +39,7 @@ const server = http.createServer(app);
 
 const PORT = process.env.PORT || 5000;
 
+app.use('/api/users', usersRouter);
 // --------------------------------------------------
 // CORS CONFIGURATION
 // FRONTEND_ORIGIN (env) can contain comma-separated origins.
@@ -114,13 +121,27 @@ app.use(
   })
 );
 
+const isPublicApi = (req) =>
+  /^\/auth(\/|$)/.test(req.path) ||                              // login / first-run setup
+req.path === '/health' ||                                      // uptime check
+/^\/integrations\/shopify-flow\//.test(req.path) ||            // x-flow-secret / Shopify HMAC
+/^\/integrations\/shopify\/(simulate|jobs)$/.test(req.path) || // x-flow-secret
+(req.method === 'GET' && /^\/media\/\d+$/.test(req.path));     // <img>/<video> cannot send a token
+
+app.use('/api', (req, res, next) => {
+  if (req.method === 'OPTIONS' || isPublicApi(req)) return next();
+  return requireAuth(req, res, next);
+});
+
 // --------------------------------------------------
 // AI AUTO-REPLY SETTINGS (Automation tab)
 // --------------------------------------------------
+// Everything under /api needs a login, except the routes that must stay public.
 
 
 app.use('/api/automation', createAutomationRouter(io));
-
+app.use('/api/auth', authRoutes);
+app.use('/api/audience', audienceRouter);
 // Shopify Customers page (list, Excel export, send template)
 app.use(
   '/api/shopify-customers',
@@ -2272,32 +2293,28 @@ const apiResult = await sendCloudApiTemplate(
 
 
 
-// --------------------------------------------------
-// SAVED AUDIENCE (contacts survive page refresh)
-// GET /api/audience  -> { fileName, contacts }
-// PUT /api/audience  -> replaces the saved list
-// --------------------------------------------------
 
-const MAX_AUDIENCE_CONTACTS = 50000;
 
-function cleanAudienceContact(item, index) {
-  const text = (value, fallback = '') =>
-    String(value ?? fallback).slice(0, 200);
+// const MAX_AUDIENCE_CONTACTS = 50000;
 
-  return {
-    id: item?.id ?? Date.now() + index,
-    initials: text(item?.initials),
-    name: text(item?.name),
-    company: text(item?.company),
-    phone: text(item?.phone),
-    email: text(item?.email, '—'),
-    country: text(item?.country, 'Unknown'),
-    status: ['Valid', 'Invalid', 'Duplicate'].includes(item?.status)
-      ? item.status
-      : 'Valid',
-    selected: Boolean(item?.selected),
-  };
-}
+// function cleanAudienceContact(item, index) {
+//   const text = (value, fallback = '') =>
+//     String(value ?? fallback).slice(0, 200);
+
+//   return {
+//     id: item?.id ?? Date.now() + index,
+//     initials: text(item?.initials),
+//     name: text(item?.name),
+//     company: text(item?.company),
+//     phone: text(item?.phone),
+//     email: text(item?.email, '—'),
+//     country: text(item?.country, 'Unknown'),
+//     status: ['Valid', 'Invalid', 'Duplicate'].includes(item?.status)
+//       ? item.status
+//       : 'Valid',
+//     selected: Boolean(item?.selected),
+//   };
+// }
 
 app.get('/api/audience', async (req, res) => {
   try {
@@ -2344,7 +2361,7 @@ app.put('/api/audience', async (req, res) => {
       { upsert: true, setDefaultsOnInsert: true }
     );
 
-    return res.json({ success: true, count: contacts.length });
+         return res.json({ success: true, count: contacts.length });
   } catch (error) {
     console.error('Audience save error:', error.message);
     return res.status(500).json({ success: false, message: error.message });

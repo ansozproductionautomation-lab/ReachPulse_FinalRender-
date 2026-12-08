@@ -1,9 +1,14 @@
 import React from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
 
 import Navbar from "./Components/Navbar";
 import Sidebar from "./Components/Sidebar";
+import ProtectedRoute from "./Components/ProtectedRoute";
+import { AuthProvider } from "./context/AuthContext";
 
+import Login from "./pages/Login";
+import Signup from "./pages/Signup";
+import Team from "./pages/Team";
 import Dashboard from "./pages/Dashboard";
 import TemplateLibraryPage from "./pages/TemplateLibraryPage";
 import DefineAudience from "./pages/DefineAudience";
@@ -13,67 +18,69 @@ import Automation from "./pages/Automation";
 import ShopifyCustomers from "./pages/ShopifyCustomers";
 import Billing from "./pages/Billing";
 
+// The app shell (navbar + sidebar). Only shown to logged-in users.
+const AppLayout = () => (
+  <div className="min-h-screen bg-[#f8f9ff]">
+    {/* TOP NAVBAR */}
+    <Navbar />
+
+    {/* LEFT SIDEBAR */}
+    <Sidebar />
+
+    {/* PAGE CONTENT */}
+    <main className="ml-[220px] min-w-0 pt-[72px]">
+      <Outlet />
+    </main>
+  </div>
+);
+
 const App = () => {
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-[#f8f9ff]">
+      <AuthProvider>
+        <Routes>
+          {/* Public pages (no navbar / sidebar) */}
+          <Route path="/login" element={<Login />} />
+          <Route path="/signup" element={<Signup />} /> {/* first-run admin setup only */}
 
-        {/* TOP NAVBAR */}
-        <Navbar />
-
-        {/* LEFT SIDEBAR */}
-        <Sidebar />
-
-        {/* PAGE CONTENT */}
-        <main className="ml-[220px] min-w-0 pt-[72px]">
-          <Routes>
-
+          {/* Everything below needs a login */}
+          <Route
+            element={
+              <ProtectedRoute>
+                <AppLayout />
+              </ProtectedRoute>
+            }
+          >
             {/* Homepage */}
-            <Route
-              path="/"
-              element={<Navigate to="/dashboard" replace />}
-            />
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
 
             {/* Handle Render index.html route */}
-            <Route
-              path="/index.html"
-              element={<Navigate to="/dashboard" replace />}
-            />
+            <Route path="/index.html" element={<Navigate to="/dashboard" replace />} />
 
-            {/* Dashboard */}
             <Route path="/dashboard" element={<Dashboard />} />
-
-            {/* Inbox */}
             <Route path="/inbox" element={<Inbox />} />
-
-            {/* Template Library */}
             <Route path="/templates" element={<TemplateLibraryPage />} />
-
-            {/* Contacts */}
             <Route path="/contacts" element={<DefineAudience />} />
-
-            {/* Your Templates */}
             <Route path="/yourtemplates" element={<YourTemplate />} />
-
-            {/* Automation */}
             <Route path="/automation" element={<Automation />} />
-
-            {/* Shopify Customers */}
             <Route path="/shopify-customers" element={<ShopifyCustomers />} />
-
-            {/* Billing & Invoice */}
             <Route path="/billing" element={<Billing />} />
 
-            {/* Unknown routes */}
+            {/* Admin only */}
             <Route
-              path="*"
-              element={<Navigate to="/dashboard" replace />}
+              path="/team"
+              element={
+                <ProtectedRoute adminOnly>
+                  <Team />
+                </ProtectedRoute>
+              }
             />
 
-          </Routes>
-        </main>
-
-      </div>
+            {/* Unknown routes */}
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Route>
+        </Routes>
+      </AuthProvider>
     </BrowserRouter>
   );
 };

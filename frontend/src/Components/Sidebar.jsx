@@ -2,12 +2,10 @@ import { NavLink } from "react-router-dom";
 import React from "react";
 import {
   MessageSquareText,
-  LayoutDashboard,
   FileText,
   Users,
-  LifeBuoy,
+  UserCog,
   Settings,
-  ChevronUp,
   ChevronDown,
   CircleHelp,
   LogOut,
@@ -15,8 +13,38 @@ import {
   Bot,
   Receipt,
 } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
+
+const linkClass = ({ isActive }) =>
+  `flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium transition ${
+    isActive
+      ? "bg-emerald-600 text-white"
+      : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
+  }`;
+
+const NAV_ITEMS = [
+  { to: "/inbox", label: "Inbox", icon: FileText },
+  { to: "/dashboard", label: "Dashboard", icon: FileText },
+  { to: "/templates", label: "Template Library", icon: FileText },
+  { to: "/contacts", label: "Define Contacts", icon: FileText },
+  { to: "/yourtemplates", label: "Your Template", icon: FileText },
+  { to: "/automation", label: "Automation", icon: Bot },
+  { to: "/shopify-customers", label: "Shopify Customers", icon: Users },
+  { to: "/billing", label: "Billing", icon: Receipt },
+];
+
+const initialsOf = (name = "") =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase() || "?";
 
 const Sidebar = () => {
+  const { user, isAdmin, logout } = useAuth();
+
   return (
     <aside className="fixed left-0 top-0 z-40 flex h-screen w-[220px] flex-col border-r border-gray-200 bg-white text-gray-700">
 
@@ -54,128 +82,21 @@ const Sidebar = () => {
       </div>
 
       {/* NAVIGATION */}
-      <nav className="flex-1 space-y-1 px-2 pt-3">
-      {/* Inbox   */}
-        <NavLink
-          to="/inbox"
-          className={({ isActive }) =>
-            `flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium transition ${
-              isActive
-                ? "bg-emerald-600 text-white"
-                : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
-            }`
-          }
-        >
-          <FileText size={15} />
-          <span>Inbox</span>
-        </NavLink>
-        
-        
-        {/* DASHBOARD */}
-        <NavLink
-          to="/dashboard"
-          className={({ isActive }) =>
-            `flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium transition ${
-              isActive
-                ? "bg-emerald-600 text-white"
-                : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
-            }`
-          }
-        >
-          <FileText size={15} />
-          <span>Dashboard</span>
-        </NavLink>
-        {/* TEMPLATE LIBRARY */}
-        <NavLink
-          to="/templates"
-          className={({ isActive }) =>
-            `flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium transition ${
-              isActive
-                ? "bg-emerald-600 text-white"
-                : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
-            }`
-          }
-        >
-          <FileText size={15} />
-          <span>Template Library</span>
-        </NavLink>
+      <nav className="flex-1 space-y-1 overflow-y-auto px-2 pt-3">
+        {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+          <NavLink key={to} to={to} className={linkClass}>
+            <Icon size={15} />
+            <span>{label}</span>
+          </NavLink>
+        ))}
 
-        {/* CONTACTS */}
-          <NavLink
-          to="/contacts"
-          className={({ isActive }) =>
-            `flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium transition ${
-              isActive
-                ? "bg-emerald-600 text-white"
-                : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
-            }`
-          }
-        >
-          <FileText size={15} />
-          <span>Define Contacts</span>
-        </NavLink>
-
-        {/* LIVE CHAT */}
-          <NavLink
-          to="/yourtemplates"
-          className={({ isActive }) =>
-            `flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium transition ${
-              isActive
-                ? "bg-emerald-600 text-white"
-                : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
-            }`
-          }
-        >
-          <FileText size={15} />
-          <span>Your Template</span>
-        </NavLink>
-
-        {/* AI AUTO-REPLY */}
-        <NavLink
-          to="/automation"
-          className={({ isActive }) =>
-            `flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium transition ${
-              isActive
-                ? "bg-emerald-600 text-white"
-                : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
-            }`
-          }
-        >
-          <Bot size={15} />
-          <span>Automation</span>
-        </NavLink>
-
-        {/* SHOPIFY CUSTOMERS */}
-        <NavLink
-          to="/shopify-customers"
-          className={({ isActive }) =>
-            `flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium transition ${
-              isActive
-                ? "bg-emerald-600 text-white"
-                : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
-            }`
-          }
-        >
-          <Users size={15} />
-          <span>Shopify Customers</span>
-        </NavLink>
-
-        {/* BILLING & INVOICE */}
-        <NavLink
-          to="/billing"
-          className={({ isActive }) =>
-            `flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium transition ${
-              isActive
-                ? "bg-emerald-600 text-white"
-                : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
-            }`
-          }
-        >
-          <Receipt size={15} />
-          <span>Billing</span>
-        </NavLink>
-
-
+        {/* TEAM (admins only) */}
+        {isAdmin && (
+          <NavLink to="/team" className={linkClass}>
+            <UserCog size={15} />
+            <span>Team</span>
+          </NavLink>
+        )}
       </nav>
 
       {/* BOTTOM SECTION */}
@@ -197,24 +118,27 @@ const Sidebar = () => {
         <div className="mt-2 flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-2">
 
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-[10px] font-bold text-white">
-            KM
+            {initialsOf(user?.name)}
           </div>
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-[10px] font-semibold text-gray-800">
-              Khushank Mathankar
+              {user?.name}
             </p>
 
             <p className="truncate text-[9px] text-gray-500">
-              Administrator
+              {isAdmin ? "Administrator" : "Agent"}
             </p>
           </div>
 
           <button
-            aria-label="Profile options"
-            className="text-gray-400 hover:text-gray-700"
+            type="button"
+            onClick={logout}
+            aria-label="Log out"
+            title="Log out"
+            className="rounded p-1 text-gray-400 transition hover:bg-gray-200 hover:text-gray-700"
           >
-            <ChevronUp size={14} />
+            <LogOut size={14} />
           </button>
 
         </div>
