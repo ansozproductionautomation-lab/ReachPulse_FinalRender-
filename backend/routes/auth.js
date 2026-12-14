@@ -3,13 +3,20 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const requireAuth = require('../middleware/requireAuth');
+const { effectivePermissions } = require('../config/permissions');
 
 const router = express.Router();
 
 const sign = (user) =>
   jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '7d' });
 
-const publicUser = (u) => ({ id: u._id, name: u.name, email: u.email, role: u.role });
+const publicUser = (u) => ({
+  id: u._id,
+  name: u.name,
+  email: u.email,
+  role: u.role,
+  permissions: effectivePermissions(u),
+});
 
 // Tells the login page whether the very first admin still has to be created.
 router.get('/setup-status', async (req, res) => {

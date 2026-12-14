@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
 
 import { API_BASE } from "../lib/apiBase";
+import { canAccess } from "../lib/permissions";
 
 const TOKEN_KEY = "reachpulse_token";
 
@@ -22,7 +23,7 @@ async function request(path, options = {}, token) {
     throw new Error("Could not reach the server. Check that the backend is running.");
   }
   const data = await res.json().catch(() => ({}));
- if (!res.ok) throw new Error(data.error || data.message || `Request failed (HTTP ${res.status}).`);
+  if (!res.ok) throw new Error(data.error || data.message || `Request failed (HTTP ${res.status}).`);
   return data;
 }
 
@@ -53,6 +54,7 @@ export function AuthProvider({ children }) {
   const value = {
     user,
     isAdmin: user?.role === "admin",
+    can: (page) => canAccess(user, page),
     loading,
     token: () => localStorage.getItem(TOKEN_KEY),
     login: (email, password) => authenticate("/api/auth/login", { email, password }),

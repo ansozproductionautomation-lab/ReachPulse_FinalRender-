@@ -1,46 +1,18 @@
-
 const mongoose = require('mongoose');
+const { DEFAULT_PERMISSIONS } = require('../config/permissions');
 
 const userSchema = new mongoose.Schema(
   {
-    name: {
-      type: String,
-      required: true,
-      trim: true,
-      maxlength: 100,
-    },
-
-    email: {
-      type: String,
-      required: true,
-      unique: true,
-      lowercase: true,
-      trim: true,
-      maxlength: 254,
-    },
-
-    passwordHash: {
-      type: String,
-      required: true,
-    },
-
-    role: {
-      type: String,
-      enum: ['admin', 'agent'],
-      default: 'agent',
-      required: true,
-    },
-
-    active: {
-      type: Boolean,
-      default: true,
-    },
+    name: { type: String, required: true, trim: true },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    passwordHash: { type: String, required: true },
+    role: { type: String, enum: ['admin', 'agent'], default: 'agent' },
+    // Pages an agent may open (admins always get every page).
+    permissions: { type: [String], default: () => [...DEFAULT_PERMISSIONS] },
+    active: { type: Boolean, default: true }, // admin can switch an account off
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
-  {
-    timestamps: true,
-  }
+  { timestamps: true }
 );
 
-// Prevent recompilation errors during development.
-module.exports =
-  mongoose.models.User || mongoose.model('User', userSchema);
+module.exports = mongoose.model('User', userSchema);

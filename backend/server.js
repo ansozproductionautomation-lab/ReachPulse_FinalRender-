@@ -27,11 +27,6 @@ const {
 } = require('./routes/audience');
 
 const app = express();
-app.use(express.json({
-  verify: (req, res, buf) => {
-    req.rawBody = Buffer.from(buf);
-  }
-}));
 
 // Render terminates TLS in front of the app.
 app.set('trust proxy', 1);
@@ -39,7 +34,6 @@ const server = http.createServer(app);
 
 const PORT = process.env.PORT || 5000;
 
-app.use('/api/users', usersRouter);
 // --------------------------------------------------
 // CORS CONFIGURATION
 // FRONTEND_ORIGIN (env) can contain comma-separated origins.
@@ -55,7 +49,7 @@ const ALLOWED_ORIGINS = [
     [
       ...FRONTEND_ORIGIN.split(','),
       'https://reachpulse-finalrender-1.onrender.com',
-     // old frontend (remove if no longer used)
+      // old frontend (remove if no longer used)
       'http://localhost:5173',
     ]
       .map(normalizeOrigin)
@@ -94,7 +88,6 @@ app.use(cors(corsOptions));
 // Handle preflight requests (uses the SAME restricted options).
 app.options(/.*/, cors(corsOptions));
 
-
 // --------------------------------------------------
 // SOCKET.IO
 // --------------------------------------------------
@@ -111,7 +104,9 @@ const io = new Server(server, {
 // MIDDLEWARE
 // --------------------------------------------------
 
-// Preserve raw webhook body for Meta signature verification.
+// Preserve raw webhook body for Meta / Shopify signature verification.
+// (Only ONE express.json() parser: a second one with the default 100kb limit
+// placed before this would reject large bodies.)
 app.use(
   express.json({
     limit: '15mb',
@@ -123,24 +118,24 @@ app.use(
 
 const isPublicApi = (req) =>
   /^\/auth(\/|$)/.test(req.path) ||                              // login / first-run setup
-req.path === '/health' ||                                      // uptime check
-/^\/integrations\/shopify-flow\//.test(req.path) ||            // x-flow-secret / Shopify HMAC
-/^\/integrations\/shopify\/(simulate|jobs)$/.test(req.path) || // x-flow-secret
-(req.method === 'GET' && /^\/media\/\d+$/.test(req.path));     // <img>/<video> cannot send a token
+  req.path === '/health' ||                                      // uptime check
+  /^\/integrations\/shopify-flow\//.test(req.path) ||            // x-flow-secret / Shopify HMAC
+  /^\/integrations\/shopify\/(simulate|jobs)$/.test(req.path) || // x-flow-secret
+  (req.method === 'GET' && /^\/media\/\d+$/.test(req.path));     // <img>/<video> cannot send a token
 
+// Everything under /api needs a login, except the routes that must stay public.
 app.use('/api', (req, res, next) => {
   if (req.method === 'OPTIONS' || isPublicApi(req)) return next();
   return requireAuth(req, res, next);
 });
 
 // --------------------------------------------------
-// AI AUTO-REPLY SETTINGS (Automation tab)
+// ROUTERS
 // --------------------------------------------------
-// Everything under /api needs a login, except the routes that must stay public.
-
 
 app.use('/api/automation', createAutomationRouter(io));
 app.use('/api/auth', authRoutes);
+app.use('/api/users', usersRouter); // Team page: list / create accounts (admin only inside the router)
 app.use('/api/audience', audienceRouter);
 // Shopify Customers page (list, Excel export, send template)
 app.use(
@@ -242,12 +237,11 @@ async function callWhatsAppApi(payload) {
   return data;
 }
 
-
 async function callMetaGraphApi(method, endpoint, body = null) {
   const token = process.env.WHATSAPP_ACCESS_TOKEN;
 
   if (!token) {
-    const error = new Error("WhatsApp access token is missing.");
+    const error = new Error('WhatsApp access token is missing.');
     error.status = 503;
     throw error;
   }
@@ -262,14 +256,14 @@ async function callMetaGraphApi(method, endpoint, body = null) {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
+        'Content-Type': 'application/json',
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(30000),
     });
   } catch (error) {
     const networkError = new Error(
-      "Unable to connect to Meta Graph API."
+      'Unable to connect to Meta Graph API.'
     );
     networkError.status = 502;
     throw networkError;
@@ -279,7 +273,7 @@ async function callMetaGraphApi(method, endpoint, body = null) {
 
   if (!response.ok) {
     const apiError = new Error(
-      data?.error?.message || "Meta Graph API request failed."
+      data?.error?.message || 'Meta Graph API request failed.'
     );
     apiError.status = response.status;
     apiError.details = data;
@@ -293,7 +287,7 @@ function requireWabaConfig(res) {
   if (!process.env.WHATSAPP_BUSINESS_ACCOUNT_ID) {
     res.status(503).json({
       success: false,
-      message: "WHATSAPP_BUSINESS_ACCOUNT_ID is missing in .env",
+      message: 'WHATSAPP_BUSINESS_ACCOUNT_ID is missing in .env',
     });
     return false;
   }
@@ -302,7 +296,6 @@ function requireWabaConfig(res) {
 
   return true;
 }
-
 
 // --------------------------------------------------
 // SEND TEXT MESSAGE
@@ -389,9 +382,6 @@ async function sendCloudApiTemplate(
     template,
   });
 }
-
-
-
 
 // --------------------------------------------------
 // MEDIA UPLOAD HELPERS (raw binary body, no extra dependency)
@@ -862,7 +852,6 @@ app.delete('/api/templates/:name', async (req, res) => {
     });
   }
 });
-
 
 // --------------------------------------------------
 // HEALTH CHECK API
@@ -1411,7 +1400,8 @@ app.get('/api/messages/:waId', async (req, res, next) => {
       waId,
     })
       .sort({
-        timestamp: -1, _id: -1,
+        timestamp: -1,
+        _id: -1,
       })
       .select('-raw -media.key -media.attempt -requestKey')
       .limit(500)
@@ -1869,22 +1859,19 @@ app.post('/api/messages/template', async (req, res) => {
   }
 });
 
-
-
-
 /* =========================================
    GET TEMPLATES FROM META
    GET /api/templates
 ========================================= */
 
-app.get("/api/templates", async (req, res) => {
+app.get('/api/templates', async (req, res) => {
   if (!requireWabaConfig(res)) return;
 
   try {
     const wabaId = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
 
     const fields =
-      "id,name,status,category,language,components,quality_score,rejected_reason";
+      'id,name,status,category,language,components,quality_score,rejected_reason';
 
     let nextUrl =
       `${WHATSAPP_API_VERSION}/${wabaId}/message_templates` +
@@ -1897,7 +1884,7 @@ app.get("/api/templates", async (req, res) => {
       const token = process.env.WHATSAPP_ACCESS_TOKEN;
 
       const response = await fetch(
-        nextUrl.startsWith("https://")
+        nextUrl.startsWith('https://')
           ? nextUrl
           : `https://graph.facebook.com/${nextUrl}`,
         {
@@ -1912,7 +1899,7 @@ app.get("/api/templates", async (req, res) => {
 
       if (!response.ok) {
         const error = new Error(
-          data?.error?.message || "Unable to fetch Meta templates."
+          data?.error?.message || 'Unable to fetch Meta templates.'
         );
         error.details = data;
         throw error;
@@ -1929,7 +1916,7 @@ app.get("/api/templates", async (req, res) => {
     });
   } catch (error) {
     console.error(
-      "Meta template fetch error:",
+      'Meta template fetch error:',
       error.details || error.message
     );
 
@@ -1941,28 +1928,27 @@ app.get("/api/templates", async (req, res) => {
   }
 });
 
-
 /* =========================================
    CHECK TEMPLATE APPROVAL STATUS
    GET /api/templates/:name/status
 ========================================= */
 
-app.get("/api/templates/:name/status", async (req, res) => {
+app.get('/api/templates/:name/status', async (req, res) => {
   if (!requireWabaConfig(res)) return;
 
   try {
-    const name = String(req.params.name || "");
-    const language = String(req.query.language || "en_US");
+    const name = String(req.params.name || '');
+    const language = String(req.query.language || 'en_US');
 
     if (!/^[a-z0-9_]{1,512}$/.test(name)) {
       return res.status(400).json({
         success: false,
-        message: "Invalid template name.",
+        message: 'Invalid template name.',
       });
     }
 
     const result = await callMetaGraphApi(
-      "GET",
+      'GET',
       `${process.env.WHATSAPP_BUSINESS_ACCOUNT_ID}/message_templates` +
         `?name=${encodeURIComponent(name)}` +
         `&fields=id,name,status,category,language,components`
@@ -1977,7 +1963,7 @@ app.get("/api/templates/:name/status", async (req, res) => {
     if (!template) {
       return res.status(404).json({
         success: false,
-        message: "Template not found in Meta.",
+        message: 'Template not found in Meta.',
       });
     }
 
@@ -1993,7 +1979,6 @@ app.get("/api/templates/:name/status", async (req, res) => {
     });
   }
 });
-
 
 // --------------------------------------------------
 // META WEBHOOK VERIFICATION
@@ -2026,7 +2011,6 @@ app.get('/webhook', (req, res) => {
   return res.sendStatus(403);
 });
 
-
 // --------------------------------------------------
 // SEND CAMPAIGN TO AUDIENCE
 // POST /api/campaign/send
@@ -2035,7 +2019,7 @@ app.get('/webhook', (req, res) => {
 app.post('/api/campaign/send', async (req, res) => {
   if (!requireWhatsAppConfig(res)) return;
 
-const { template, contacts, headerMedia, campaignName } = req.body || {};
+  const { template, contacts, headerMedia, campaignName } = req.body || {};
 
   // Validate template
   if (
@@ -2062,79 +2046,80 @@ const { template, contacts, headerMedia, campaignName } = req.body || {};
       message: 'Provide between 1 and 500 audience contacts per request.',
     });
   }
+
   // Verify template approval directly from Meta
-let templateHeaderFormat = "NONE";
-let templateBodyVars = 0;
-try {
-  const language = template.language || "en_US";
+  let templateHeaderFormat = 'NONE';
+  let templateBodyVars = 0;
+  try {
+    const language = template.language || 'en_US';
 
-  const templateResult = await callMetaGraphApi(
-    "GET",
-    `${process.env.WHATSAPP_BUSINESS_ACCOUNT_ID}/message_templates` +
-      `?name=${encodeURIComponent(template.name)}` +
-      `&fields=id,name,status,language,components`
-  );
+    const templateResult = await callMetaGraphApi(
+      'GET',
+      `${process.env.WHATSAPP_BUSINESS_ACCOUNT_ID}/message_templates` +
+        `?name=${encodeURIComponent(template.name)}` +
+        `&fields=id,name,status,language,components`
+    );
 
-  const approvedTemplate = (templateResult.data || []).find(
-    (item) =>
-      item.name === template.name &&
-      item.language === language &&
-      item.status === "APPROVED"
-  );
+    const approvedTemplate = (templateResult.data || []).find(
+      (item) =>
+        item.name === template.name &&
+        item.language === language &&
+        item.status === 'APPROVED'
+    );
 
-  if (!approvedTemplate) {
-    return res.status(400).json({
+    if (!approvedTemplate) {
+      return res.status(400).json({
+        success: false,
+        message: 'This template is not approved by Meta. Campaign cannot be sent.',
+      });
+    }
+
+    // Use the REAL structure of the approved template, not what the frontend guesses.
+    const metaHeader = (approvedTemplate.components || []).find(
+      (part) => part.type === 'HEADER'
+    );
+    const metaBody = (approvedTemplate.components || []).find(
+      (part) => part.type === 'BODY'
+    );
+
+    templateHeaderFormat = metaHeader?.format || 'NONE';
+    templateBodyVars = new Set(
+      [...String(metaBody?.text || '').matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1])
+    ).size;
+
+    const dynamicButton = (approvedTemplate.components || [])
+      .filter((part) => part.type === 'BUTTONS')
+      .flatMap((part) => part.buttons || [])
+      .find((button) => button.type === 'URL' && /\{\{\d+\}\}/.test(button.url || ''));
+
+    if (dynamicButton) {
+      return res.status(400).json({
+        success: false,
+        message: `Template button "${dynamicButton.text}" uses a dynamic link ({{1}}). Campaigns support fixed links only.`,
+      });
+    }
+
+    if (
+      ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(templateHeaderFormat) &&
+      !(headerMedia?.id && headerMedia?.kind)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: `This template has a ${templateHeaderFormat} header. Upload a ${templateHeaderFormat.toLowerCase()} before sending.`,
+      });
+    }
+  } catch (error) {
+    console.error(
+      'Template approval verification failed:',
+      error.details || error.message
+    );
+
+    return res.status(error.status || 500).json({
       success: false,
-      message: "This template is not approved by Meta. Campaign cannot be sent.",
+      message: 'Unable to verify template approval with Meta.',
+      details: error.details || null,
     });
   }
-
-  // Use the REAL structure of the approved template, not what the frontend guesses.
-  const metaHeader = (approvedTemplate.components || []).find(
-    (part) => part.type === "HEADER"
-  );
-  const metaBody = (approvedTemplate.components || []).find(
-    (part) => part.type === "BODY"
-  );
-
-  templateHeaderFormat = metaHeader?.format || "NONE";
-  templateBodyVars = new Set(
-    [...String(metaBody?.text || "").matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1])
-  ).size;
-
-  const dynamicButton = (approvedTemplate.components || [])
-    .filter((part) => part.type === "BUTTONS")
-    .flatMap((part) => part.buttons || [])
-    .find((button) => button.type === "URL" && /\{\{\d+\}\}/.test(button.url || ""));
-
-  if (dynamicButton) {
-    return res.status(400).json({
-      success: false,
-      message: `Template button "${dynamicButton.text}" uses a dynamic link ({{1}}). Campaigns support fixed links only.`,
-    });
-  }
-
-  if (
-    ["IMAGE", "VIDEO", "DOCUMENT"].includes(templateHeaderFormat) &&
-    !(headerMedia?.id && headerMedia?.kind)
-  ) {
-    return res.status(400).json({
-      success: false,
-      message: `This template has a ${templateHeaderFormat} header. Upload a ${templateHeaderFormat.toLowerCase()} before sending.`,
-    });
-  }
-} catch (error) {
-  console.error(
-    "Template approval verification failed:",
-    error.details || error.message
-  );
-
-  return res.status(error.status || 500).json({
-    success: false,
-    message: "Unable to verify template approval with Meta.",
-    details: error.details || null,
-  });
-}
 
   const results = [];
 
@@ -2206,15 +2191,15 @@ try {
 
     try {
       // Send approved WhatsApp template
-const apiResult = await sendCloudApiTemplate(
-  waId,
-  template.name,
-  template.language || 'en_US',
-  parameters,
-  ["IMAGE", "VIDEO", "DOCUMENT"].includes(templateHeaderFormat)
-    ? headerMedia
-    : null
-);
+      const apiResult = await sendCloudApiTemplate(
+        waId,
+        template.name,
+        template.language || 'en_US',
+        parameters,
+        ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(templateHeaderFormat)
+          ? headerMedia
+          : null
+      );
 
       const waMessageId = apiResult.messages?.[0]?.id;
 
@@ -2230,7 +2215,7 @@ const apiResult = await sendCloudApiTemplate(
         templateName: template.name,
         templateLanguage: template.language || 'en_US',
         templateParams: parameters.map(String),
-        templateHeader: ["IMAGE", "VIDEO", "DOCUMENT"].includes(templateHeaderFormat)
+        templateHeader: ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(templateHeaderFormat)
           ? templateHeaderSnapshot(headerMedia)
           : null,
         campaignName: campaign.name,
@@ -2246,7 +2231,6 @@ const apiResult = await sendCloudApiTemplate(
         status: 'sent',
         messageId: waMessageId,
       });
-
     } catch (error) {
       console.error(
         `Campaign send failed for ${waId}:`,
@@ -2291,30 +2275,9 @@ const apiResult = await sendCloudApiTemplate(
   });
 });
 
-
-
-
-
-// const MAX_AUDIENCE_CONTACTS = 50000;
-
-// function cleanAudienceContact(item, index) {
-//   const text = (value, fallback = '') =>
-//     String(value ?? fallback).slice(0, 200);
-
-//   return {
-//     id: item?.id ?? Date.now() + index,
-//     initials: text(item?.initials),
-//     name: text(item?.name),
-//     company: text(item?.company),
-//     phone: text(item?.phone),
-//     email: text(item?.email, '—'),
-//     country: text(item?.country, 'Unknown'),
-//     status: ['Valid', 'Invalid', 'Duplicate'].includes(item?.status)
-//       ? item.status
-//       : 'Valid',
-//     selected: Boolean(item?.selected),
-//   };
-// }
+// --------------------------------------------------
+// AUDIENCE (saved contact list)
+// --------------------------------------------------
 
 app.get('/api/audience', async (req, res) => {
   try {
@@ -2361,7 +2324,7 @@ app.put('/api/audience', async (req, res) => {
       { upsert: true, setDefaultsOnInsert: true }
     );
 
-         return res.json({ success: true, count: contacts.length });
+    return res.json({ success: true, count: contacts.length });
   } catch (error) {
     console.error('Audience save error:', error.message);
     return res.status(500).json({ success: false, message: error.message });
@@ -2697,15 +2660,15 @@ function verifyShopifyHmac(rawBody, headerValue, secret) {
 }
 
 app.post('/api/integrations/shopify-flow/action', async (req, res) => {
- console.log('[FLOW REQUEST DEBUG]', {
-  contentType: req.get('content-type'),
-  rawBodyAvailable: Buffer.isBuffer(req.rawBody),
-  hmacHeader: Boolean(req.get('x-shopify-hmac-sha256')),
-  alternateHmacHeader: Boolean(
-    req.get('http-x-shopify-hmac-sha256')
-  ),
-  headerNames: Object.keys(req.headers),
-});
+  console.log('[FLOW REQUEST DEBUG]', {
+    contentType: req.get('content-type'),
+    rawBodyAvailable: Buffer.isBuffer(req.rawBody),
+    hmacHeader: Boolean(req.get('x-shopify-hmac-sha256')),
+    alternateHmacHeader: Boolean(
+      req.get('http-x-shopify-hmac-sha256')
+    ),
+    headerNames: Object.keys(req.headers),
+  });
 
   const clientSecret = process.env.SHOPIFY_CLIENT_SECRET;
 
@@ -2725,14 +2688,12 @@ app.post('/api/integrations/shopify-flow/action', async (req, res) => {
       .json({ success: false, message: 'Invalid Shopify signature.' });
   }
 
- const payload = req.body || {};
+  const payload = req.body || {};
 
-const props =
-  payload.properties ||
-  payload['shopify::properties'] ||
-  payload;
-
-
+  const props =
+    payload.properties ||
+    payload['shopify::properties'] ||
+    payload;
 
   if (payload.handle && payload.handle !== FLOW_ACTION_HANDLE) {
     return res
@@ -3863,8 +3824,14 @@ app.post('/webhook', async (req, res) => {
           continue;
         }
 
-        if (value.metadata?.phone_number_id && process.env.WHATSAPP_PHONE_NUMBER_ID &&
-            value.metadata.phone_number_id !== process.env.WHATSAPP_PHONE_NUMBER_ID) continue;
+        if (
+          value.metadata?.phone_number_id &&
+          process.env.WHATSAPP_PHONE_NUMBER_ID &&
+          value.metadata.phone_number_id !== process.env.WHATSAPP_PHONE_NUMBER_ID
+        ) {
+          continue;
+        }
+
         const contacts = value.contacts || [];
 
         // ------------------------------------------

@@ -4,7 +4,8 @@ import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom
 import Navbar from "./Components/Navbar";
 import Sidebar from "./Components/Sidebar";
 import ProtectedRoute from "./Components/ProtectedRoute";
-import { AuthProvider } from "./context/AuthContext";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import { firstAllowedPath } from "./lib/permissions";
 
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
@@ -34,6 +35,17 @@ const AppLayout = () => (
   </div>
 );
 
+// Sends people to the first page they are allowed to open.
+const HomeRedirect = () => {
+  const { user } = useAuth();
+  return <Navigate to={firstAllowedPath(user) || "/dashboard"} replace />;
+};
+
+// Wraps a page so only people with that permission can open it.
+const guard = (permission, element) => (
+  <ProtectedRoute permission={permission}>{element}</ProtectedRoute>
+);
+
 const App = () => {
   return (
     <BrowserRouter>
@@ -51,20 +63,18 @@ const App = () => {
               </ProtectedRoute>
             }
           >
-            {/* Homepage */}
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            {/* Homepage + Render index.html route */}
+            <Route path="/" element={<HomeRedirect />} />
+            <Route path="/index.html" element={<HomeRedirect />} />
 
-            {/* Handle Render index.html route */}
-            <Route path="/index.html" element={<Navigate to="/dashboard" replace />} />
-
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/inbox" element={<Inbox />} />
-            <Route path="/templates" element={<TemplateLibraryPage />} />
-            <Route path="/contacts" element={<DefineAudience />} />
-            <Route path="/yourtemplates" element={<YourTemplate />} />
-            <Route path="/automation" element={<Automation />} />
-            <Route path="/shopify-customers" element={<ShopifyCustomers />} />
-            <Route path="/billing" element={<Billing />} />
+            <Route path="/inbox" element={guard("inbox", <Inbox />)} />
+            <Route path="/dashboard" element={guard("dashboard", <Dashboard />)} />
+            <Route path="/templates" element={guard("templates", <TemplateLibraryPage />)} />
+            <Route path="/contacts" element={guard("contacts", <DefineAudience />)} />
+            <Route path="/yourtemplates" element={guard("yourtemplates", <YourTemplate />)} />
+            <Route path="/automation" element={guard("automation", <Automation />)} />
+            <Route path="/shopify-customers" element={guard("shopify-customers", <ShopifyCustomers />)} />
+            <Route path="/billing" element={guard("billing", <Billing />)} />
 
             {/* Admin only */}
             <Route
@@ -77,7 +87,7 @@ const App = () => {
             />
 
             {/* Unknown routes */}
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            <Route path="*" element={<HomeRedirect />} />
           </Route>
         </Routes>
       </AuthProvider>

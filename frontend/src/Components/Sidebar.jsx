@@ -22,15 +22,16 @@ const linkClass = ({ isActive }) =>
       : "text-gray-600 hover:bg-gray-100 hover:text-emerald-700"
   }`;
 
+// "key" is the permission an admin can switch on or off for each team member.
 const NAV_ITEMS = [
-  { to: "/inbox", label: "Inbox", icon: FileText },
-  { to: "/dashboard", label: "Dashboard", icon: FileText },
-  { to: "/templates", label: "Template Library", icon: FileText },
-  { to: "/contacts", label: "Define Contacts", icon: FileText },
-  { to: "/yourtemplates", label: "Your Template", icon: FileText },
-  { to: "/automation", label: "Automation", icon: Bot },
-  { to: "/shopify-customers", label: "Shopify Customers", icon: Users },
-  { to: "/billing", label: "Billing", icon: Receipt },
+  { key: "inbox", to: "/inbox", label: "Inbox", icon: FileText },
+  { key: "dashboard", to: "/dashboard", label: "Dashboard", icon: FileText },
+  { key: "templates", to: "/templates", label: "Template Library", icon: FileText },
+  { key: "contacts", to: "/contacts", label: "Define Contacts", icon: FileText },
+  { key: "yourtemplates", to: "/yourtemplates", label: "Your Template", icon: FileText },
+  { key: "automation", to: "/automation", label: "Automation", icon: Bot },
+  { key: "shopify-customers", to: "/shopify-customers", label: "Shopify Customers", icon: Users },
+  { key: "billing", to: "/billing", label: "Billing", icon: Receipt },
 ];
 
 const initialsOf = (name = "") =>
@@ -43,7 +44,7 @@ const initialsOf = (name = "") =>
     .toUpperCase() || "?";
 
 const Sidebar = () => {
-  const { user, isAdmin, logout } = useAuth();
+  const { user, isAdmin, can, logout } = useAuth();
 
   return (
     <aside className="fixed left-0 top-0 z-40 flex h-screen w-[220px] flex-col border-r border-gray-200 bg-white text-gray-700">
@@ -81,9 +82,9 @@ const Sidebar = () => {
         </button>
       </div>
 
-      {/* NAVIGATION */}
+      {/* NAVIGATION (only the pages this person was given) */}
       <nav className="flex-1 space-y-1 overflow-y-auto px-2 pt-3">
-        {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+        {NAV_ITEMS.filter((item) => can(item.key)).map(({ to, label, icon: Icon }) => (
           <NavLink key={to} to={to} className={linkClass}>
             <Icon size={15} />
             <span>{label}</span>

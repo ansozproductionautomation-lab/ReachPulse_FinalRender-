@@ -1,365 +1,127 @@
-
 const express = require('express');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const requireAuth = require('../middleware/requireAuth');
+const requireAdmin = require('../middleware/requireAdmin');
+const { DEFAULT_PERMISSIONS, effectivePermissions, cleanPermissions } = require('../config/permissions');
 
+// Admin-only team management. Mounted in server.js as: app.use('/api/users', usersRoutes);
 const router = express.Router();
+router.use(requireAuth, requireAdmin);
 
-// All routes require authentication.
-router.use(requireAuth);
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Only administrators can manage team accounts.
-function requireAdmin(req, res, next) {
-  if (req.user?.role !== 'admin') {
-    return res.status(403).json({
-      success: false,
-      error: 'Only administrators can manage team accounts.',
-    });
-  }
+const publicUser = (u) => ({
+  id: u._id,
+  name: u.name,
+  email: u.email,
+  role: u.role,
+  permissions: effectivePermissions(u),
+  active: u.active !== false,
+  createdAt: u.createdAt,
+});
 
-  next();
-}
+// 12 random characters, shown to the admin once.
+const makePassword = () => crypto.randomBytes(9).toString('base64url');
 
-router.use(requireAdmin);
-
-// GET /api/users - Get all team members
 router.get('/', async (req, res) => {
   try {
-    const users = await User.find()
-      .select('-passwordHash')
-      .sort({ createdAt: -1 })
-      .lean();
-
-    return res.json({
-      success: true,
-      users: users.map(user => ({
-        id: String(user._id),
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        active: user.active,
-        createdAt: user.createdAt,
-      })),
-    });
-  } catch (error) {
-    console.error('Get users error:', error.message);
-
-    return res.status(500).json({
-      success: false,
-      error: 'Could not load team accounts.',
-    });
+    const users = await User.find().sort({ createdAt: 1 });
+    res.json({ success: true, users: users.map(publicUser) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: 'Could not load the team.' });
   }
 });
 
-// POST /api/users - Create a team member
+// Create an account. Leave "password" empty to generate one.
 router.post('/', async (req, res) => {
   try {
-    const { name, email, role = 'agent', password } = req.body || {};
+    const { name, email, role, password, permissions } = req.body || {};
+    const cleanEmail = String(email || '').toLowerCase().trim();
 
-    if (!name || !email) {
-      return res.status(400).json({
-        success: false,
-        error: 'Name and email are required.',
-      });
+    if (!String(name || '').trim() || !EMAIL_RE.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: 'Enter a name and a valid email.' });
+    }
+    if (password && String(password).length < 8) {
+      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters.' });
+    }
+    if (await User.findOne({ email: cleanEmail })) {
+      return res.status(409).json({ success: false, error: 'An account with this email already exists.' });
     }
 
-    const cleanName = String(name).trim();
-    const cleanEmail = String(email).toLowerCase().trim();
-
-    if (!cleanName || cleanName.length > 100) {
-      return res.status(400).json({
-        success: false,
-        error: 'Name must be between 1 and 100 characters.',
-      });
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Please enter a valid email address.',
-      });
-    }
-
-    if (!['admin', 'agent'].includes(role)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid account role.',
-      });
-    }
-
-    const existingUser = await User.findOne({ email: cleanEmail });
-
-    if (existingUser) {
-      return res.status(409).json({
-        success: false,
-        error: 'An account with this email already exists.',
-      });
-    }
-
-    const temporaryPassword =
-      password && String(password).trim()
-        ? String(password)
-        : require('crypto').randomBytes(9).toString('base64url');
-
-    if (temporaryPassword.length < 8) {
-      return res.status(400).json({
-        success: false,
-        error: 'Password must contain at least 8 characters.',
-      });
-    }
-
-    const passwordHash = await bcrypt.hash(temporaryPassword, 12);
-
+    const temporaryPassword = password ? String(password) : makePassword();
     const user = await User.create({
-      name: cleanName,
+      name: String(name).trim(),
       email: cleanEmail,
-      passwordHash,
-      role,
-      active: true,
+      passwordHash: await bcrypt.hash(temporaryPassword, 12),
+      role: role === 'admin' ? 'admin' : 'agent',
+      permissions: cleanPermissions(permissions) ?? [...DEFAULT_PERMISSIONS],
+      createdBy: req.user.id,
     });
 
-    return res.status(201).json({
-      success: true,
-      message: 'Team member created successfully.',
-      temporaryPassword,
-      user: {
-        id: String(user._id),
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        active: user.active,
-      },
-    });
-  } catch (error) {
-    console.error('Create user error:', error.message);
-
-    return res.status(error.code === 11000 ? 409 : 500).json({
-      success: false,
-      error: error.code === 11000
-        ? 'An account with this email already exists.'
-        : 'Could not create team member.',
-    });
+    res.status(201).json({ success: true, user: publicUser(user), temporaryPassword });
+  } catch (err) {
+    console.error('Create user error:', err.message);
+    res.status(500).json({ success: false, error: 'Could not create the account.' });
   }
 });
 
-// PATCH /api/users/:id - Enable or disable an account
+// Change role, page access, or switch an account on/off. Admins cannot change themselves.
 router.patch('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { active } = req.body || {};
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid user ID.',
-      });
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ success: false, error: 'Invalid user.' });
+    }
+    if (id === req.user.id) {
+      return res.status(400).json({ success: false, error: 'You cannot change your own role, access or status.' });
     }
 
-    if (typeof active !== 'boolean') {
-      return res.status(400).json({
-        success: false,
-        error: 'Active must be true or false.',
-      });
+    const update = {};
+    if (typeof req.body?.active === 'boolean') update.active = req.body.active;
+    if (['admin', 'agent'].includes(req.body?.role)) update.role = req.body.role;
+    const permissions = cleanPermissions(req.body?.permissions);
+    if (permissions) update.permissions = permissions;
+
+    if (Object.keys(update).length === 0) {
+      return res.status(400).json({ success: false, error: 'Nothing to update.' });
     }
 
-    if (String(req.user.id) === id && active === false) {
-      return res.status(400).json({
-        success: false,
-        error: 'You cannot disable your own account.',
-      });
-    }
+    const user = await User.findByIdAndUpdate(id, { $set: update }, { new: true });
+    if (!user) return res.status(404).json({ success: false, error: 'User not found.' });
 
-    const user = await User.findById(id);
-
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team member not found.',
-      });
-    }
-
-    if (user.role === 'admin' && active === false) {
-      const activeAdmins = await User.countDocuments({
-        role: 'admin',
-        active: true,
-      });
-
-      if (activeAdmins <= 1) {
-        return res.status(400).json({
-          success: false,
-          error: 'Cannot disable the last active administrator.',
-        });
-      }
-    }
-
-    user.active = active;
-    await user.save();
-
-    return res.json({
-      success: true,
-      message: active ? 'Account enabled.' : 'Account disabled.',
-      user: {
-        id: String(user._id),
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        active: user.active,
-      },
-    });
-  } catch (error) {
-    console.error('Update user error:', error.message);
-
-    return res.status(500).json({
-      success: false,
-      error: 'Could not update account.',
-    });
+    res.json({ success: true, user: publicUser(user) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: 'Could not update the account.' });
   }
 });
 
-// DELETE /api/users/:id - Delete a team member
-router.delete('/:id', async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid user ID.',
-      });
-    }
-
-    if (String(req.user.id) === id) {
-      return res.status(400).json({
-        success: false,
-        error: 'You cannot delete your own account.',
-      });
-    }
-
-    const user = await User.findById(id);
-
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team member not found.',
-      });
-    }
-
-    if (user.role === 'admin') {
-      const adminCount = await User.countDocuments({
-        role: 'admin',
-      });
-
-      if (adminCount <= 1) {
-        return res.status(400).json({
-          success: false,
-          error: 'Cannot delete the last administrator.',
-        });
-      }
-    }
-
-    await User.findByIdAndDelete(id);
-
-    return res.json({
-      success: true,
-      message: 'Team member deleted successfully.',
-    });
-  } catch (error) {
-    console.error('Delete user error:', error.message);
-
-    return res.status(500).json({
-      success: false,
-      error: 'Could not delete team member.',
-    });
-  }
-});
-
+// Give someone a new password (they are shown it once, by the admin).
 router.post('/:id/reset-password', async (req, res) => {
   try {
     const { id } = req.params;
-    const { password } = req.body || {};
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid user ID.',
-      });
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ success: false, error: 'Invalid user.' });
     }
 
-    if (!password || String(password).length < 8) {
-      return res.status(400).json({
-        success: false,
-        error: 'New password must contain at least 8 characters.',
-      });
+    const temporaryPassword = req.body?.password ? String(req.body.password) : makePassword();
+    if (temporaryPassword.length < 8) {
+      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters.' });
     }
 
-    const user = await User.findById(id);
+    const user = await User.findByIdAndUpdate(
+      id,
+      { $set: { passwordHash: await bcrypt.hash(temporaryPassword, 12) } },
+      { new: true }
+    );
+    if (!user) return res.status(404).json({ success: false, error: 'User not found.' });
 
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team member not found.',
-      });
-    }
-
-    user.passwordHash = await bcrypt.hash(String(password), 12);
-    await user.save();
-
-    return res.json({
-      success: true,
-      message: 'Password reset successfully.',
-    });
-  } catch (error) {
-    console.error('Reset password error:', error.message);
-
-    return res.status(500).json({
-      success: false,
-      error: 'Could not reset password.',
-    });
+    res.json({ success: true, user: publicUser(user), temporaryPassword });
+  } catch (err) {
+    res.status(500).json({ success: false, error: 'Could not reset the password.' });
   }
 });
-
-router.post('/:id/reset-password', async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid user ID.',
-      });
-    }
-
-    const user = await User.findById(id);
-
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team member not found.',
-      });
-    }
-
-    const temporaryPassword =
-      require('crypto').randomBytes(9).toString('base64url');
-
-    user.passwordHash = await bcrypt.hash(temporaryPassword, 12);
-    await user.save();
-
-    return res.json({
-      success: true,
-      message: 'Password reset successfully.',
-      temporaryPassword,
-    });
-  } catch (error) {
-    console.error('Reset password error:', error.message);
-
-    return res.status(500).json({
-      success: false,
-      error: 'Could not reset password.',
-    });
-  }
-});
-
 
 module.exports = router;
