@@ -18,7 +18,7 @@ import Inbox from "./pages/Inbox";
 import Automation from "./pages/Automation";
 import ShopifyCustomers from "./pages/ShopifyCustomers";
 import Billing from "./pages/Billing";
-
+import Settings from './pages/Settings';
 // The app shell (navbar + sidebar). Only shown to logged-in users.
 const AppLayout = () => (
   <div className="min-h-screen bg-[#f8f9ff]">
@@ -75,6 +75,7 @@ const App = () => {
             <Route path="/automation" element={guard("automation", <Automation />)} />
             <Route path="/shopify-customers" element={guard("shopify-customers", <ShopifyCustomers />)} />
             <Route path="/billing" element={guard("billing", <Billing />)} />
+            <Route path="/settings" element={<Settings />} />
 
             {/* Admin only */}
             <Route

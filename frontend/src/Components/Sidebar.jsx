@@ -110,10 +110,19 @@ const Sidebar = () => {
         </button>
 
         {/* SETTINGS */}
-        <button className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-[11px] text-gray-500 transition hover:bg-gray-100 hover:text-gray-800">
-          <Settings size={14} />
-          <span>Settings</span>
-        </button>
+<NavLink
+  to="/settings"
+  className={({ isActive }) =>
+    `flex h-7 w-full items-center gap-2 rounded-md px-2 text-[11px] transition ${
+      isActive
+        ? "bg-emerald-600 text-white"
+        : "text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+    }`
+  }
+>
+  <Settings size={14} />
+  <span>Settings</span>
+</NavLink>
 
         {/* PROFILE */}
         <div className="mt-2 flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-2">
