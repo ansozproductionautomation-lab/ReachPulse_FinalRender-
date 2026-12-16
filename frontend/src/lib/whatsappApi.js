@@ -126,4 +126,6 @@ export function mediaUrl(mediaId, { download = false, name = '' } = {}) {
   return `${base}?download=1&name=${encodeURIComponent(name || '')}`;
 }
 
+
+// new code push it change with auth working
 export { API_BASE };
